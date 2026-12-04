@@ -5378,10 +5378,20 @@ decisions behind it: `plans/archived/type-inference.md`,
   component's own `?` free (`[[1], none]` is an `array<array<int>?>`).
   Scalars still widen. EVERY element join is a component join: the
   lattice's (via `join_elem`), a literal's, a baked value's
-  (`static_type_from_value`) - and the PARSER's literal widening has the
-  same rule (`shape_same` in eval.cpp's `shape_join`), or a baked
-  `var a = [[1], [2.5]]` widened its row where `-nc` did not (RULE 2,
-  watched). A top-level join - a variable's values, a ternary, a return,
+  (`static_type_from_value`) - and the PARSER's literal widening
+  never reaches inside a container element (`const_values_widen` widens
+  a literal's own scalars only), or a baked `var a = [[1], [2.5]]`
+  widened its row where `-nc` did not (RULE 2, watched). **And a
+  container VALUE is typed by what it holds, EXACTLY**
+  (`Inferencer::value_join`, #100): two different scalar kinds in one
+  value are `dyn`, because a literal's scalars were widened when it was
+  built, so a value that still mixes them was never built for one type
+  (`values()` of a `dict<str, dyn>`, `dict(pairs)`, an `array<dyn>`
+  constant). It used to join them numerically - `[1, true]` typed
+  `array<int>` and adopted as flat ints, so `str()` folded printed
+  `true` and `-nc` printed `1` (RULE 2), and the bake rebuilt a named
+  `array<dyn>` constant's row as `[1, 1]`. A top-level join - a
+  variable's values, a ternary, a return,
   `min`/`max` of values - is an ordinary `join`, whose container arm
   then joins the components this way. **And a container literal that
   flows into a joined result is built for it** (`flow_literals_into`,
@@ -7998,9 +8008,9 @@ per level of a deep value - a separate open item.
     memo keyed by `cyc_copy_key`: an array's storage plus its slice
     group, never its window); the
     compiler's walks (`static_type_from_value`,
-    `keep_in_value`, `cs_eval_value`, `reflect_typeof`, `shape_of`,
+    `keep_in_value`, `cs_eval_value`, `reflect_typeof`,
     `collect_value_descs`) answer their TOP (`dyn`, the site's abstract
-    object, `NumShape::other`); the writer throws a MyvError.
+    object); the writer throws a MyvError.
   - the three stacks of the walks that run through `Type`'s virtuals are
     function-local statics. A walk that asks a NEW question in the middle
     of one - a dict looking a key up during `==`, hashing a container key

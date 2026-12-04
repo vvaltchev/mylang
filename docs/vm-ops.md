@@ -412,9 +412,9 @@ the boxed ternary and `??` end in a `CoerceNumV` when their `th` is numeric
 `LoadElemFloat`, `DictLoadFloat`, a float consumer of the ternary - met an int
 the inferencer had promised was a float. A fully CONSTANT literal is built at
 parse time, before any stamp exists, so the const evaluator widens it by the
-join of its own values instead (`const_values_widen`, eval.cpp: a numeric
-SHAPE through nested arrays and dict values, rebuilding - never editing - a
-container that changes, since it may be a named shared constant).
+join of its own values instead (`const_values_widen`, eval.cpp: the
+literal's own scalar elements only - a container element keeps its exact
+type and what it holds, #100).
 **The same widening at a STORE or a RETURN (#75 follow-up)** rides on the
 node that survives the optimizers, not on the value expression (AutoConst may
 replace that with a fresh literal): `ReturnStmt::ret_coerce` (the function's

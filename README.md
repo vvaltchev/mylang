@@ -4544,7 +4544,14 @@ the whole is an `array<dyn>` and the second row still holds `3` and `4`;
 rows of one type make a typed nest (`[[1, 2.5], [3.5]]` is an
 `array<array<float>>`). A constant
 array that is merely *named* inside another keeps its own type
-(`const A = [3, 4]; const N = [[1, 2.5], A];` leaves `A` an `array<int>`).
+(`const A = [3, 4]; const N = [[1, 2.5], A];` leaves `A` an `array<int>`),
+and so does every container VALUE: only a literal's own elements widen, never
+what an element container holds. A value whose elements are not of one kind -
+an `array<dyn>`'s, `values()` of a `dict<str, dyn>`, `dict(pairs)` - is typed
+by what it holds, exactly: `const dict<str, dyn> DV = {"a": 1, "b": true};`
+makes `values(DV)` an `array<dyn>` holding `1` and `true`, and
+`const M = [values(DV), [2, 3]];` an `array<dyn>` holding both rows as they
+are.
 Where the outer type is a declared one, its element type decides
 instead: `array<dyn> k = [1, 2.5, true]` holds `1`, `2.5` and `true` -
 a `dyn` element converts nothing - and a literal nested in a `dyn`

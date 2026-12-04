@@ -215,7 +215,7 @@ semantics (README, *Values that contain themselves*):
 - **The compiler's walks** answer a back edge with their TOP:
   `static_type_from_value` / `reflect_typeof` -> `dyn`, `cs_eval_value` ->
   the allocation site's abstract object (whose contents it already
-  models), `shape_of` -> `NumShape::other`; `keep_in_value` and
+  models); `keep_in_value` and
   `collect_value_descs` simply stop. `is_readonly_value`, `value_repr`,
   `cse_key`, `make_general_array_clone` (deleted 2026-11-11) and `join`
   were checked and are not recursive over values.

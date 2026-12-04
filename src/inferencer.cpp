@@ -649,6 +649,7 @@ private:
      * array<dyn?>, so a later `a[0] = 5` does not make it an
      * array<int> still holding a none). */
     StaticTypeRef held(StaticTypeRef t);
+    StaticTypeRef value_join(StaticTypeRef a, StaticTypeRef b);
     StaticTypeRef func_static_type(FuncInfo *fi);
     StaticTypeRef binop_result(Op op, StaticTypeRef a, StaticTypeRef b);
     StaticTypeRef unary_result(Op op, StaticTypeRef a);
@@ -7286,7 +7287,7 @@ StaticTypeRef Inferencer::static_type_from_value(const EvalValue &v,
             for (size_type i = 1; i < view.size(); i++) {
                 const StaticTypeRef t =
                     static_type_from_value(view[i].get(), st);
-                el = A.component_join(el, t);
+                el = value_join(el, t);
             }
             return A.array_of(held(el));
         }
@@ -7313,10 +7314,10 @@ StaticTypeRef Inferencer::static_type_from_value(const EvalValue &v,
                 StaticTypeRef vt = static_type_from_value(kv.second.get(), st);
                 if (!kty) {
                     kty = kt;
-                    val = dft ? A.component_join(dft, vt) : vt;
+                    val = dft ? value_join(dft, vt) : vt;
                 } else {
-                    kty = A.component_join(kty, kt);
-                    val = A.component_join(val, vt);
+                    kty = value_join(kty, kt);
+                    val = value_join(val, vt);
                 }
             }
             return A.dict_of(held(kty), held(val));
@@ -7325,6 +7326,31 @@ StaticTypeRef Inferencer::static_type_from_value(const EvalValue &v,
         default:
             return A.dyn_ty();
     }
+}
+
+/*
+ * The join of two components of a container VALUE (static_type_from_value):
+ * what it holds, EXACTLY. A literal's scalars widen while it is built (an
+ * int beside a float is built as a float, the parser's const_values_widen),
+ * so a value whose own scalars still differ was never built for one type -
+ * an array<dyn>'s, values() of a dict<str, dyn>, dict(pairs) - and holds
+ * each as it is: [1, true] there is an array<dyn>, as typestr() reads it at
+ * run time, never the array<int> whose element would read the bool as 1.
+ * A `none` still only makes the component opt, and containers join as
+ * components do (component_join).
+ */
+StaticTypeRef Inferencer::value_join(StaticTypeRef a, StaticTypeRef b)
+{
+    const auto scalar = [](StaticTypeRef t) {
+        t = static_type_resolve(t);
+        return t->kind == StaticTypeKind::Bool
+            || t->kind == StaticTypeKind::Int
+            || t->kind == StaticTypeKind::Float;
+    };
+    if (scalar(a) && scalar(b)
+            && static_type_resolve(a)->kind != static_type_resolve(b)->kind)
+        return A.mixed(a, b);
+    return A.component_join(a, b);
 }
 
 StaticTypeRef Inferencer::component_read(StaticTypeRef c)

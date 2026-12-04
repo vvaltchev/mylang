@@ -9,9 +9,12 @@
 #    a compatible result;
 #  - a dict's key and value;
 #  - a struct: the same definition.
-# And the constant twin (shape_same / shape_widen, eval.cpp): a constant's
-# rows of one shape widen their scalars to the joined kind, bools included,
-# in an array and in a dict; a row with nothing to widen is kept as it is.
+# And the constant twin (const_values_widen, eval.cpp): a constant literal
+# widens its OWN scalars to the joined kind, bools included, in an array
+# and in a dict, and never what is inside a container element - a VALUE
+# whose scalars are not of one kind (an array<dyn>'s, values() of a
+# dict<str, dyn>, dict(pairs)) keeps them, and is typed exactly
+# (static_type_from_value's value_join): #100.
 # A store of a new row into a declared field or a nested element checks
 # the row's type first when it is a sum (check_declared_store).
 
@@ -49,23 +52,42 @@ const D = [{"a": 1, "b": true}, {"c": 2}];
 assert(str(D) == "[{\"a\": 1, \"b\": 1}, {\"c\": 2}]");
 assert(typestr(D) == "array<dict<str,int>>");
 
-# A row whose values are not of one kind yet - the values of a dict
-# holding `dyn` values, a dict built from pairs - widens with the rows of
-# its shape: a new one is rebuilt, a constant's row is copied read-only
+# A row whose values are not of one kind - the values of a dict holding
+# `dyn` values, a dict built from pairs, an array<dyn> constant - keeps
+# them: the value is typed exactly (array<dyn>, as typestr reads it at run
+# time), so the row is not of the other row's type and the outer
+# container is an array<dyn> holding both as they are (#100: the row was
+# typed array<int> and rebuilt as [1, 1], and -nc printed the bool)
 const dict<str, dyn> DV = {"a": 1, "b": true};
 const M2 = [values(DV), [2, 3]];
-assert(str(M2) == "[[1, 1], [2, 3]]" && typestr(M2) == "array<array<int>>");
+assert(str(M2) == "[[1, true], [2, 3]]" && typestr(M2) == "array<dyn>");
 const V = values(DV);
+assert(typestr(V) == "array<dyn>" && array_storage(V) == "general");
 const M3 = [V, [2, 3]];
-assert(str(M3) == "[[1, 1], [2, 3]]" && typestr(M3) == "array<array<int>>");
+assert(str(M3) == "[[1, true], [2, 3]]" && typestr(M3) == "array<dyn>");
+int one = int(runtime(1));
+assert(typestr(V[one]) == "dyn" && V[one] == true);
 const E = [dict([["a", 1], ["b", true]]), {"c": 2}];
-assert(str(E) == "[{\"a\": 1, \"b\": 1}, {\"c\": 2}]");
-assert(typestr(E) == "array<dict<str,int>>");
+assert(str(E) == "[{\"a\": 1, \"b\": true}, {\"c\": 2}]");
+assert(typestr(E) == "array<dyn>");
 const DP = dict([["a", 1], ["b", true]]);
+assert(typestr(DP) == "dict<str,dyn>");
 const E2 = [DP, {"c": 2}];
-assert(str(E2) == "[{\"a\": 1, \"b\": 1}, {\"c\": 2}]");
+assert(str(E2) == "[{\"a\": 1, \"b\": true}, {\"c\": 2}]");
+const DK = dict([[1, "a"], [2.5, "b"]]);
+assert(typestr(DK) == "dict<dyn,str>");
+assert(str(DK) == "{1: \"a\", 2.500000: \"b\"}");
+const array<dyn> AD = [1, true];
+const M4 = [AD, [2, 3]];
+assert(str(M4) == "[[1, true], [2, 3]]" && typestr(M4) == "array<dyn>");
+var v4 = [AD, [2, 3]];
+assert(str(v4) == str(M4) && typestr(v4) == typestr(M4));
 const FI = [1, 2.5];
 assert(str(FI) == "[1.000000, 2.500000]" && typestr(FI) == "array<float>");
+const NI = [none, 1, true];
+assert(str(NI) == "[<none>, 1, 1]" && typestr(NI) == "array<int?>");
+const MX = [1, true, [2]];
+assert(str(MX) == "[1, true, [2]]" && typestr(MX) == "array<dyn>");
 
 # a new row that is a sum, stored into a declared field and into a nested
 # element: it is checked for its own type first, then for shared rows

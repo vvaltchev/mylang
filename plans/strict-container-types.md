@@ -286,7 +286,13 @@ decide, and a `dyn` element held the none).
    the `dyn` element is refused at run time by the row's own type.
    Found on the way (#98): a literal in a `?:` / `??` arm or a `return`
    was built for its own type, not the join (`c ? [1] : [2.5]` an
-   `array<float>` with int storage); it is built for the join now.
+   `array<float>` with int storage); it is built for the join now. And
+   after (#100): a container VALUE is typed exactly too - `values()` of
+   a `dict<str, dyn>` holding 1 and true is an `array<dyn>`, where its
+   scalars were joined (`array<int>`, adopted as flat ints: `-nc`
+   printed 1 for the true), and the parse-time bake no longer widens
+   inside an element container (a named `array<dyn>` constant's row
+   was rebuilt as `[1, 1]`).
 5. **(CONFIRMED 2026-12-04) `dyn x;` with no initial value is refused**:
    `dyn` has no zero value, and rule 3 forbids `none`. `dyn? x;` starts
    as `none`.

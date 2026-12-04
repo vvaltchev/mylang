@@ -2980,8 +2980,7 @@ static EvalValue literal_elem_widen(EvalValue v, DeclType dt,
 
 /* a fully CONSTANT literal's values, widened by their own join
  * (const_values_widen, below arr_elem_boxed) */
-static void const_values_widen(EvalValue *vals, size_t n, size_t stride,
-                               bool is_const);
+static void const_values_widen(EvalValue *vals, size_t n, size_t stride);
 
 /*
  * The walk behind stamp_ctype / stamp_ctype_top / ctype_restamp. `mode`:
@@ -3130,7 +3129,7 @@ EvalValue LiteralArray::do_eval(EvalContext *ctx, bool rec) const
             /* only the PARSE-TIME build: at run time an unstamped literal
              * means no inference ran (-nti), so no typed reader trusts
              * a type, and the VM builds it unwidened too */
-            const_values_widen(buf, n, 1, ctx->const_ctx);
+            const_values_widen(buf, n, 1);
         }
     };
     if (n <= 16) {
@@ -3829,158 +3828,33 @@ arr_elem_boxed(const SharedArrayObj &a, size_type i)
     }
 }
 
-/* The numeric SHAPE a constant value's static type has - the part of
- * static_type_from_value (inferencer.cpp) the widening needs: the numeric
- * join bool <= int <= float, through arrays' elements and dicts' values,
- * `none` joining as nothing (it only makes a type opt), anything else
- * `other` (the join is dyn, and nothing widens). A constant literal is
- * built at parse time, before inference exists, so this is how its
- * values reach the type the inferencer will then give it (#75). */
+/* The numeric KIND a constant literal's scalar elements join to - bool <=
+ * int <= float, `none` joining as nothing (it only makes a type opt) - the
+ * part of the inferencer's literal typing the widening needs. Anything
+ * else, a container included, is `other`: the join is then dyn and nothing
+ * widens. What is INSIDE a container element is never widened: a container
+ * keeps its exact type (StaticTypeArena::component_join), a literal row was
+ * built for its own type already, and a container VALUE - a named constant,
+ * values() of a dict<str, dyn> - holds what it holds, so
+ * `const array<dyn> A = [1, true]; const M = [A, [2, 3]];` keeps the true
+ * (the inferencer types such a value exactly, static_type_from_value). A
+ * constant literal is built at parse time, before inference exists, so
+ * this is how its scalars reach the type the inferencer will then give it
+ * (#75). */
 namespace {
-struct NumShape {
-    enum Kind { bot, b, i, f, arr, dict, other } k = bot;
-    std::unique_ptr<NumShape> sub;       /* arr: element, dict: value */
-};
+enum class NumKind { bot, b, i, f, other };
 
-/* Are two shapes the same, a component still unfilled (`bot`) matching
- * anything? Two containers join only then: a container keeps its exact
- * type (StaticTypeArena::component_join), so `[[1], [2.5]]` widens
- * neither row - the inferencer types it array<dyn>. */
-static bool shape_same(const NumShape &a, const NumShape &x)
+NumKind num_kind(const EvalValue &v)
 {
-    if (a.k == NumShape::bot || x.k == NumShape::bot)
-        return true;
-    if (a.k != x.k)
-        return false;
-    /* (two shapes of one kind are both containers, each with a `sub`,
-     * or both scalars, with none) */
-    return !a.sub || shape_same(*a.sub, *x.sub);
-}
-
-void shape_join(NumShape &a, const NumShape &x)
-{
-    using K = NumShape::Kind;
-    if (x.k == K::bot || a.k == K::other)
-        return;
-    if (a.k == K::bot) {
-        a.k = x.k;
-        if (x.sub) {
-            a.sub = std::make_unique<NumShape>();
-            shape_join(*a.sub, *x.sub);
-        }
-        return;
-    }
-    const bool an = a.k == K::b || a.k == K::i || a.k == K::f;
-    const bool xn = x.k == K::b || x.k == K::i || x.k == K::f;
-    if (an && xn) {
-        a.k = std::max(a.k, x.k);
-    } else if (a.k == x.k && (a.k == K::arr || a.k == K::dict)
-               && shape_same(a, x)) {
-        if (x.sub)
-            shape_join(*a.sub, *x.sub);
-    } else {
-        a.k = K::other;
-        a.sub.reset();
-    }
-}
-
-/* `st`: the containers this walk is inside (cyclewalk.h) - a constant may
- * contain itself, and a back edge's shape is `other`, the dyn its static
- * type gives it (static_type_from_value). */
-NumShape shape_of(const EvalValue &v, CycStack &st)
-{
-    NumShape s;
     if (v.is<NoneVal>())
-        return s;
-    if (v.is<bool>()) { s.k = NumShape::b; return s; }
-    if (v.is<int_type>()) { s.k = NumShape::i; return s; }
-    if (v.is<float_type>()) { s.k = NumShape::f; return s; }
-    CycKey k;
-    const bool keyed = cyc_key(v, k);
-    if (keyed && st.contains(k)) {
-        s.k = NumShape::other;
-        return s;
-    }
-    CycGuard g(st, k, keyed);
-    if (v.is<SharedArrayObj>()) {
-        const auto &a = v.get_ref<SharedArrayObj>();
-        s.k = NumShape::arr;
-        s.sub = std::make_unique<NumShape>();
-        for (size_type i = 0; i < a.size(); i++)
-            shape_join(*s.sub, shape_of(arr_elem_boxed(a, i), st));
-        return s;
-    }
-    if (v.is<intrusive_ptr<DictObject>>()) {
-        s.k = NumShape::dict;
-        s.sub = std::make_unique<NumShape>();
-        for (const auto &kv : v.get_ref<intrusive_ptr<DictObject>>()
-                                   ->get_ref())
-            shape_join(*s.sub, shape_of(kv.second.get(), st));
-        return s;
-    }
-    s.k = NumShape::other;
-    return s;
-}
-
-/* `v` widened to shape `s`; `changed` says whether anything moved. A
- * container is REBUILT, never edited: it may be a shared constant
- * reached through a name (`const N = [[1, 2.5], A];` - A keeps its own
- * type) */
-EvalValue shape_widen(const EvalValue &v, const NumShape &s, bool is_const,
-                      bool &changed)
-{
-    changed = false;
-    if (s.k == NumShape::f && (v.is<int_type>() || v.is<bool>())) {
-        changed = true;
-        return EvalValue(static_cast<float_type>(
-            v.is<bool>() ? (v.get<bool>() ? 1 : 0) : v.get<int_type>()));
-    }
-    if (s.k == NumShape::i && v.is<bool>()) {
-        changed = true;
-        return EvalValue(static_cast<int_type>(v.get<bool>() ? 1 : 0));
-    }
-    if (s.k == NumShape::arr && v.is<SharedArrayObj>()) {
-        const auto &a = v.get_ref<SharedArrayObj>();
-        std::vector<EvalValue> buf(a.size());
-        bool any = false;
-        for (size_type i = 0; i < a.size(); i++) {
-            bool c;
-            buf[i] = shape_widen(arr_elem_boxed(a, i), *s.sub, is_const, c);
-            any |= c;
-        }
-        if (!any)
-            return v;
-        changed = true;
-        EvalValue r = build_array_from_values(buf.data(), buf.size(),
-                                              ArrHint::dflt, nullptr,
-                                              is_const);
-        if (a.is_readonly())
-            r = make_const_clone(r);
-        return r;
-    }
-    if (s.k == NumShape::dict && v.is<intrusive_ptr<DictObject>>()) {
-        const auto &d = *v.get_ref<intrusive_ptr<DictObject>>();
-        if (d.get_has_default())
-            return v;
-        std::vector<EvalValue> buf;
-        buf.reserve(2 * d.get_ref().size());
-        bool any = false;
-        for (const auto &kv : d.get_ref()) {
-            bool c;
-            buf.push_back(kv.first);
-            buf.push_back(shape_widen(kv.second.get(), *s.sub, is_const, c));
-            any |= c;
-        }
-        if (!any)
-            return v;
-        changed = true;
-        EvalValue r = build_dict_from_pairs(buf.data(), buf.size() / 2,
-                                            is_const);
-        if (d.is_readonly())
-            r = make_const_clone(r);
-        return r;
-    }
-    return v;
+        return NumKind::bot;
+    if (v.is<bool>())
+        return NumKind::b;
+    if (v.is<int_type>())
+        return NumKind::i;
+    if (v.is<float_type>())
+        return NumKind::f;
+    return NumKind::other;
 }
 } // namespace
 
@@ -4069,20 +3943,20 @@ EvalValue widen_baked_value(const EvalValue &v, const WidenShape &w)
     return widen_baked_rec(v, w, st, changed);
 }
 
-static void const_values_widen(EvalValue *vals, size_t n, size_t stride,
-                               bool is_const)
+static void const_values_widen(EvalValue *vals, size_t n, size_t stride)
 {
-    NumShape s;
-    CycStack st;
+    NumKind k = NumKind::bot;
     for (size_t i = 0; i < n; i++)
-        shape_join(s, shape_of(vals[i * stride], st));
-    if (s.k == NumShape::bot || s.k == NumShape::other)
+        k = std::max(k, num_kind(vals[i * stride]));
+    if (k != NumKind::i && k != NumKind::f)
         return;
     for (size_t i = 0; i < n; i++) {
-        bool c;
-        EvalValue w = shape_widen(vals[i * stride], s, is_const, c);
-        if (c)
-            vals[i * stride] = std::move(w);
+        EvalValue &v = vals[i * stride];
+        if (k == NumKind::f && (v.is<int_type>() || v.is<bool>()))
+            v = EvalValue(static_cast<float_type>(
+                v.is<bool>() ? (v.get<bool>() ? 1 : 0) : v.get<int_type>()));
+        else if (k == NumKind::i && v.is<bool>())
+            v = EvalValue(static_cast<int_type>(v.get<bool>() ? 1 : 0));
     }
 }
 
@@ -8594,7 +8468,7 @@ EvalValue LiteralDict::do_eval(EvalContext *ctx, bool rec) const
                                                 key_coerce,
                                                 ctx->in_const_eval());
         } else if (is_const && !annotated && ctx->in_const_eval()) {
-            const_values_widen(buf, np, 2, ctx->const_ctx);
+            const_values_widen(buf, np, 2);
         }
         if (val_coerce != DeclType::none) {
             for (size_t i = 0; i < np; i++)
@@ -8602,7 +8476,7 @@ EvalValue LiteralDict::do_eval(EvalContext *ctx, bool rec) const
                     literal_elem_widen(std::move(buf[2 * i + 1]), val_coerce,
                                        ctx->in_const_eval());
         } else if (is_const && !annotated && ctx->in_const_eval()) {
-            const_values_widen(buf + 1, np, 2, ctx->const_ctx);
+            const_values_widen(buf + 1, np, 2);
         }
     };
 
