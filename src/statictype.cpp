@@ -516,20 +516,13 @@ StaticTypeRef StaticTypeArena::join(StaticTypeRef a, StaticTypeRef b)
             return ground(a->kind, anyopt);
 
         case StaticTypeKind::Array: {
-            StaticTypeRef ej = join_elem(a->elem, b->elem);
-            if (!ej)                         /* D1: mixed elements -> dyn */
-                ej = mixed(a->elem, b->elem);
-            return array_of(ej, anyopt);
+            /* (a conflict is a `dyn` element: component_join) */
+            return array_of(join_elem(a->elem, b->elem), anyopt);
         }
 
         case StaticTypeKind::Dict: {
-            StaticTypeRef kj = join_elem(a->key, b->key);
-            if (!kj)
-                kj = mixed(a->key, b->key);
-            StaticTypeRef vj = join_elem(a->val, b->val);
-            if (!vj)
-                vj = mixed(a->val, b->val);
-            return dict_of(kj, vj, anyopt);
+            return dict_of(join_elem(a->key, b->key),
+                           join_elem(a->val, b->val), anyopt);
         }
 
         case StaticTypeKind::Func: {
@@ -626,7 +619,62 @@ StaticTypeRef StaticTypeArena::join_elem(StaticTypeRef a, StaticTypeRef b)
         return b;                 /* absorbed: an uninitialized/none slot */
     if (b->kind == StaticTypeKind::None)
         return a;
-    return join(a, b);
+    return component_join(a, b);
+}
+
+/*
+ * Do two container types have the same SHAPE, so a component may hold
+ * either: equal at every level, but a component still unfilled (`none`,
+ * an empty literal's) or not settled yet matches anything. `top` is the
+ * component itself, whose own nullability may differ (`[[1], none]` is an
+ * array<array<int>?>); below it a `?` is part of the type.
+ */
+static bool same_container_shape(StaticTypeRef a, StaticTypeRef b, bool top)
+{
+    a = static_type_resolve(a);
+    b = static_type_resolve(b);
+    if (a->kind == StaticTypeKind::Unknown || b->kind == StaticTypeKind::Unknown
+        || a->kind == StaticTypeKind::None || b->kind == StaticTypeKind::None)
+        return true;
+    if (a->kind != b->kind || (!top && a->opt != b->opt))
+        return false;
+    switch (a->kind) {
+        case StaticTypeKind::Array:
+            return same_container_shape(a->elem, b->elem, false);
+        case StaticTypeKind::Dict:
+            return same_container_shape(a->key, b->key, false)
+                && same_container_shape(a->val, b->val, false);
+        case StaticTypeKind::Struct:
+            return a->struct_def == b->struct_def;
+        case StaticTypeKind::Box:
+            /* (an element never climbs inside a box; one not settled yet
+             * matches, as join's does) */
+            return same_container_shape(a->elem, b->elem, false);
+        case StaticTypeKind::Func:
+            /* (an unsettled signature component defers, as join does) */
+            if (a->params.size() != b->params.size())
+                return false;
+            for (size_t i = 0; i < a->params.size(); i++)
+                if (!static_type_sig_compat(a->params[i], b->params[i]))
+                    return false;
+            return static_type_sig_compat(a->ret, b->ret);
+        default:
+            return true;                    /* the same scalar kind */
+    }
+}
+
+StaticTypeRef StaticTypeArena::component_join(StaticTypeRef a, StaticTypeRef b)
+{
+    a = static_type_resolve(a);
+    b = static_type_resolve(b);
+    const auto container = [](StaticTypeRef t) {
+        return t->kind == StaticTypeKind::Array
+            || t->kind == StaticTypeKind::Dict;
+    };
+    if (container(a) && container(b) && !same_container_shape(a, b, true))
+        return mixed(a, b);
+    StaticTypeRef j = join(a, b);
+    return j ? j : mixed(a, b);
 }
 
 StaticTypeRef StaticTypeArena::fill_unfilled(StaticTypeRef t)

@@ -120,6 +120,19 @@ public:
     StaticTypeRef mixed(StaticTypeRef a, StaticTypeRef b) noexcept;
 
     /*
+     * The join of two COMPONENTS of a container - two elements, two keys,
+     * two values - never null: a conflict is mixed(). A component that
+     * is itself a container keeps its exact type, so two different ones
+     * are a conflict too (maintainer, 2026-12-04): `[[1], [2.5]]` is an
+     * array<dyn> holding an array<int> and an array<float>, where joining
+     * inside them made it an array<array<float>> and changed the type of
+     * the row already there. Scalars still widen (`[1, 2.5]` is an
+     * array<float>), and an unfilled component fills (`[[], [1]]` is an
+     * array<array<int>>).
+     */
+    StaticTypeRef component_join(StaticTypeRef a, StaticTypeRef b);
+
+    /*
      * `t` with every UNFILLED container component - an array's element,
      * a dict's key or value typed `none`, which is what `[]`, `{}` and
      * array(N) give and nothing typed ever replaced (join_elem absorbs
@@ -144,9 +157,9 @@ private:
     StaticTypeRef alloc(StaticTypeKind k);
     StaticTypeRef ground(StaticTypeKind k, bool opt);
 
-    /* join for a *container element* (array elem / dict value): treats None as
-     * bottom (absorbed, not nullable) so array(N)-then-fill or a default-none
-     * slot does not make the element type `opt`. */
+    /* component_join for the components of two containers being joined:
+     * treats None as bottom (absorbed, not nullable) so array(N)-then-fill
+     * or a default-none slot does not make the element type `opt`. */
     StaticTypeRef join_elem(StaticTypeRef a, StaticTypeRef b);
 };
 

@@ -2107,10 +2107,12 @@ static const std::vector<test> tests =
         "assert(typestr(bi[i]) == \"int\" && bi[i] + 1 == 2);",
         "var d = {\"x\": fi, \"y\": 0.5}; var k = str(runtime(\"x\"));",
         "assert(typestr(d[k]) == \"float\");",
+        /* (a nested literal keeps its own type: rows of two types make
+         * the element `dyn` - maintainer, 2026-12-04) */
         "var m = [[1, 2.5], [fi, 4]];",
-        "assert(str(m[i + 1][1]) == \"4.000000\");",
+        "assert(str(m[i + 1][1]) == \"4\" && str(m[i][0]) == \"1.000000\");",
         "const N = [[1, 2.5], [3, 4]];",
-        "assert(str(N[i + 1][0]) == \"3.000000\");",
+        "assert(str(N[i + 1][0]) == \"3\");",
         "var b = fi > 1;",
         "var t = b ? fi : 2.5;",
         "assert(typestr(t) == \"float\" && t / 2 == 1.5);",
@@ -2119,6 +2121,17 @@ static const std::vector<test> tests =
         "assert(typestr(co) == \"float\");",
         "var mp = map(func(x) => x > 1 ? x : 0.5, [1, fi]);",
         "assert(typestr(mp[i + 1]) == \"float\");" } },
+    /* A literal that flows into a joined result - a `?:` / `??` arm, a
+     * return - is built for the join (#98): `[1]` was int storage in an
+     * array<float> result, so the float store raised at run time */
+    { "coerce: a literal arm or return is built for the joined type",
+      { "var c = int(runtime(1)) > 0;",
+        "var t = c ? [1] : [2.5]; t[0] = 3.5;",
+        "func p(bool b) { if (b) { return [1]; } return [2.5]; }",
+        "var r = p(c); r[0] = 4.5;",
+        "var o = int(runtime(0)) > 0 ? [2.5] : none; var q = o ?? [1];",
+        "q[0] = 5.5;",
+        "assert(t[0] == 3.5 && r[0] == 4.5 && q[0] == 5.5);" } },
     /* The #75 follow-up: a return, a dict key, a dict element / member
      * store, a joined local and a float global assigned from a function
      * hold the WIDER static type. Sabotage (each of the ten sites alone)
@@ -2841,86 +2854,170 @@ static const std::vector<test> tests =
         "print(f(a));" },
       &typeid(TypeMismatchEx), 9, 3, 11, 3 },
     /* a container another name holds, put in a NEW container, is shared:
-     * it lands in that container's element and must have exactly its
-     * type (check_flow_exact) - `r` was an array<array<float>> holding
-     * `cs`'s ints, read back as 1 by the tree-walker, 1.0 by the VM */
+     * it lands in that container's element, and a container component
+     * keeps its exact type (maintainer, 2026-12-04), so beside a row of
+     * another type the element is `dyn` and the shared container is
+     * still itself, of its own type. Before, the join widened the rows
+     * (`r` an array<array<float>> holding `cs`'s ints, read back as 1 by
+     * the tree-walker and 1.0 by the VM) and check_flow_exact refused
+     * the shared one; it still refuses one entering a DECLARED element
+     * type (the long name and the struct field below). */
     { "rule 1: a shared element of a literal keeps its type",
       { "var cs = [1]; var ds = [2.5];", "var r = [cs, ds];",
-        "print(r[0][0]);" },
-      &typeid(TypeMismatchEx), 10, 2, 13, 2 },
-    { "rule 1: a shared element appended joins nothing",
+        "cs[0] = 7;",
+        "assert(typestr(r) == \"array<dyn>\" && r[0][0] == 7",
+        "       && array_storage(r[0]) == \"int\");" } },
+    { "rule 1: a shared element appended keeps its type",
       { "var cs = [1]; var ds = [\"s\"];", "var r = [cs];",
-        "append(r, ds);" },
-      &typeid(TypeMismatchEx), 10, 2, 13, 2 },
+        "append(r, ds); ds[0] = \"t\";",
+        "assert(typestr(r) == \"array<dyn>\" && r[1][0] == \"t\");" } },
     /* (a long name: the place's text takes the heap, not the short
      * string buffer) */
-    { "rule 1: a shared element appended to a long-named array",
+    { "rule 1: a shared element appended to a long-named declared array",
       { "var cs = [1]; var ds = [\"s\"];",
-        "var a_rather_long_container_name = [cs];",
+        "array<array<int>> a_rather_long_container_name = [cs];",
         "append(a_rather_long_container_name, ds);" },
       &typeid(TypeMismatchEx) },
     { "rule 1: a container appended to itself",
-      { "var cs = [1];", "var r = [cs];", "append(r, r);" },
-      &typeid(TypeMismatchEx), 10, 2, 13, 2 },
-    { "rule 1: a shared element stored joins nothing",
+      { "var cs = [1];", "var r = [cs];", "append(r, r);",
+        "assert(typestr(r) == \"array<dyn>\" && len(r) == 2);",
+        "pop(r);" } },                        /* (breaks the cycle) */
+    { "rule 1: a shared element stored keeps its type",
       { "var cs = [1]; var ds = [2.5];", "var r = [[2.5]];",
-        "r[0] = cs;" },
-      &typeid(TypeMismatchEx), 8, 3, 11, 3 },
-    { "rule 1: a shared dict value stored joins nothing",
+        "r[0] = cs; cs[0] = 7;",
+        "assert(typestr(r) == \"array<dyn>\" && r[0][0] == 7);" } },
+    { "rule 1: a shared dict value stored keeps its type",
       { "var cs = [1];", "var d = {\"a\": [2.5]};",
-        "d[\"b\"] = cs;" },
-      &typeid(TypeMismatchEx), 10, 3, 13, 3 },
+        "d[\"b\"] = cs; cs[0] = 7;",
+        "assert(typestr(d) == \"dict<str,dyn>\" && d[\"b\"][0] == 7);" } },
     { "rule 1: a shared dict value in a literal",
       { "var cs = [1];", "var d = {\"a\": cs, \"b\": [2.5]};",
-        "print(d);" },
-      &typeid(TypeMismatchEx), 15, 2, 18, 2 },
+        "cs[0] = 7;",
+        "assert(typestr(d) == \"dict<str,dyn>\" && d[\"a\"][0] == 7);" } },
     { "rule 1: a shared dict key in a literal",
       { "var cs = [1];", "var d = {cs: 1, [2.5]: 2};",
-        "print(d);" },
-      &typeid(TypeMismatchEx), 10, 2, 13, 2 },
+        "assert(typestr(d) == \"dict<dyn,int>\" && d[[1]] == 1);" } },
     { "rule 1: an array sum's shared elements",
       { "var cs = [1]; var ds = [2.5];", "var r = [cs] + [ds];",
-        "print(r[0][0]);" },
-      &typeid(TypeMismatchEx), 10, 2, 13, 2 },
+        "cs[0] = 7;",
+        "assert(typestr(r) == \"array<dyn>\" && r[0][0] == 7);" } },
     { "rule 1: a sum of two named arrays of different row types",
       { "var a = [[1]]; var b = [[2.5]];", "var r = a + b;",
-        "print(r[0][0]);" },
-      &typeid(TypeMismatchEx), 9, 2, 11, 2 },
+        "assert(typestr(r) == \"array<dyn>\"",
+        "       && array_storage(r[0]) == \"int\");" } },
     { "rule 1: a literal written in an expression keeps its type",
-      { "var cs = [1]; var ds = [2.5];", "print([cs, ds][0][0]);" },
-      &typeid(TypeMismatchEx), 8, 2, 11, 2 },
-    { "rule 1: a literal a foreach walks keeps its type",
       { "var cs = [1]; var ds = [2.5];",
-        "foreach (var x in [cs, ds]) print(x[0]);" },
-      &typeid(TypeMismatchEx), 20, 2, 23, 2 },
+        "assert([cs, ds][0][0] == 1",
+        "       && typestr([cs, ds]) == \"array<dyn>\");" } },
+    { "rule 1: a literal a foreach walks keeps its type",
+      { "var cs = [1]; var ds = [2.5];", "var n = 0;",
+        "foreach (var x in [cs, ds]) n += len(x);",
+        "assert(n == 2);" } },
     { "rule 1: a returned literal's shared element",
       { "var cs = [1];",
         "func g(bool b) { if (b) return [cs]; return [[2.5]]; }",
-        "print(g(runtime(true)));" },
-      &typeid(TypeMismatchEx), 33, 2, 36, 2 },
+        "var r = g(runtime(true)); cs[0] = 7;",
+        "assert(typestr(r) == \"array<dyn>\" && r[0][0] == 7);" } },
     { "rule 1: a shared element of a struct field's literal",
       { "struct P { array<array<float>> f; }", "var cs = [1];",
         "var p = P([cs]);" },
       &typeid(TypeMismatchEx), 11, 3, 16, 3 },
+    /* a declared variable's literal names the shared row (the
+     * literal's own type is an array<dyn> there - a container component
+     * keeps its exact type - which the declared-type check would report
+     * instead, a type the program never wrote) */
+    { "rule 1: a shared row in a declared variable's literal is named",
+      { "var cs = [1]; var ds = [2.5];",
+        "array<array<float>> e = [cs, ds];" },
+      &typeid(TypeMismatchEx), 26, 2, 29, 2 },
+    /* a container of the OTHER kind inside a declared variable's literal
+     * is refused with the literal's type (the element-naming walk above
+     * takes every container to meet a place of its own kind: it
+     * aborted on these) */
+    { "rule 1: a nested container of the other kind (sum element)",
+      { "array<dict<str, int>> x = [[1] + [2]];" },
+      &typeid(TypeMismatchEx), 23, 1, 25, 1 },
+    { "rule 1: a nested container of the other kind (sum operand)",
+      { "array<array<array<int>>> x = [[{\"a\": 1}] + [[2]]];" },
+      &typeid(TypeMismatchEx), 26, 1, 28, 1 },
+    { "rule 1: a nested container of the other kind (literal)",
+      { "var st = \"s\";",
+        "array<array<int>> xa = [{\"a\": st}];" },
+      &typeid(TypeMismatchEx), 19, 2, 22, 2 },
+    { "rule 1: a nested container of the other kind (array for a dict)",
+      { "array<dict<str, int>> x = [[\"s\"]];" },
+      &typeid(TypeMismatchEx), 23, 1, 25, 1 },
+    { "rule 1: a nested container of the other kind (a dict's value)",
+      { "array<dict<str, array<int>>> x = [{\"a\": {\"b\": 1}}];" },
+      &typeid(TypeMismatchEx), 30, 1, 32, 1 },
+    { "rule 1: a nested container of the other kind (a dict's key)",
+      { "array<dict<array<int>, int>> x = [{{\"a\": 1}: 1}];" },
+      &typeid(TypeMismatchEx), 30, 1, 32, 1 },
+    { "rule 1: a nested container of the other kind (shared)",
+      { "var c = [1];",
+        "array<dict<str, int>> x = [c];" },
+      &typeid(TypeMismatchEx), 23, 2, 25, 2 },
+    { "rule 1: a nested container of the other kind (a selection)",
+      { "array<array<int>> x = [runtime(true) ? [1] : [\"s\"]];" },
+      &typeid(TypeMismatchEx), 19, 1, 21, 1 },
+    /* a scalar where a container belongs, and the reverse: no container
+     * of the other kind, so the element walk runs and finds nothing */
+    { "rule 1: a scalar where a declared literal's row belongs",
+      { "array<array<int>> x = [5];" },
+      &typeid(TypeMismatchEx), 19, 1, 21, 1 },
+    { "rule 1: a row where a declared literal's scalar belongs",
+      { "array<int> x = [[1]];" },
+      &typeid(TypeMismatchEx), 12, 1, 14, 1 },
+    { "rule 1: a declared dict literal whose rows do not fit",
+      { "dict<str, array<int>> x = {\"a\": [1], \"b\": [\"s\"]};" },
+      &typeid(TypeMismatchEx), 23, 1, 25, 1 },
+    /* a store into a declared field or a nested element names the shared
+     * row too (check_declared_store asks check_flow_exact first) */
+    { "rule 1: a shared row stored into a declared field is named",
+      { "struct S { array<array<float>> a; }",
+        "var cs = [1]; S s = S([[1.5]]);",
+        "s.a = [cs, [2.5]];" },
+      &typeid(TypeMismatchEx), 8, 3, 11, 3 },
+    { "rule 1: a shared row stored into a nested element is named",
+      { "var cs = [1]; var m = [[[1.5]]]; var r = [m];",
+        "r[0][0] = [cs, [2.5]];" },
+      &typeid(TypeMismatchEx), 12, 2, 15, 2 },
+    /* a dict of the other kind in a declared field's new row, as its
+     * value and as its key, and a NAME of the other kind in a declared
+     * literal (flow_kinds_fit answers no, so the whole value's type is
+     * reported). The rows hold a run-time element: an all-constant
+     * literal is one baked value before inference sees it. */
+    { "rule 1: a dict value of the other kind stored into a declared field",
+      { "struct S { array<dict<str, array<int>>> a; }",
+        "S s = S([{\"a\": [1]}]); var k = \"a\";",
+        "s.a = [{k: {\"b\": 1}}];" },
+      &typeid(TypeMismatchEx), 7, 3, 23, 3 },
+    { "rule 1: a dict key of the other kind stored into a declared field",
+      { "struct S { array<dict<array<int>, int>> a; }",
+        "S s = S([{[1]: 1}]); var v = 1;",
+        "s.a = [{{\"a\": 1}: v}];" },
+      &typeid(TypeMismatchEx), 7, 3, 23, 3 },
+    { "rule 1: a dict name where a declared literal's row belongs",
+      { "var dd = {\"a\": 1};",
+        "array<array<int>> x = [dd];" },
+      &typeid(TypeMismatchEx), 19, 2, 21, 2 },
     { "rule 1: a ternary of literals with shared elements",
       { "var cs = [1];",
-        "var r = runtime(true) ? [cs] : [[2.5]];", "print(r);" },
-      &typeid(TypeMismatchEx), 26, 2, 29, 2 },
+        "var r = runtime(true) ? [cs] : [[2.5]]; cs[0] = 7;",
+        "assert(typestr(r) == \"array<dyn>\" && r[0][0] == 7);" } },
     { "rule 1: a ternary inside an array sum keeps its arms' rows",
       { "var cs = [1];",
-        "var r = [[1.5]] + (runtime(true) ? [cs] : [cs]);",
-        "print(r);" },
-      &typeid(TypeMismatchEx) },
+        "var r = [[1.5]] + (runtime(true) ? [cs] : [cs]); cs[0] = 7;",
+        "assert(typestr(r) == \"array<dyn>\" && r[1][0] == 7);" } },
     { "rule 1: a ?? inside an array sum keeps its sides' rows",
       { "var cs = [1];",
         "func mk(bool b) { if (b) return [cs]; return none; }",
-        "var r = [[1.5]] + (mk(runtime(true)) ?? [cs]);",
-        "print(r);" },
-      &typeid(TypeMismatchEx) },
+        "var r = [[1.5]] + (mk(runtime(true)) ?? [cs]); cs[0] = 7;",
+        "assert(typestr(r) == \"array<dyn>\" && r[1][0] == 7);" } },
     { "rule 1: a builtin's new dict holding a shared container",
       { "var cs = [1];", "var d = {\"a\": [1.5]};",
-        "d = make_dict([\"b\"], func(str k) => cs);", "print(d);" },
-      &typeid(TypeMismatchEx) },
+        "d = make_dict([\"b\"], func(str k) => cs); cs[0] = 7;",
+        "assert(typestr(d) == \"dict<str,dyn>\" && d[\"b\"][0] == 7);" } },
     { "rule 1: a sum stored into a nested element keeps its rows' types",
       { "var m = [[[[1.5]]]]; var cs = [1];",
         "m[0][0] = [cs] + [[2.5]];" },
@@ -2952,8 +3049,11 @@ static const std::vector<test> tests =
     { "rule 1: a new container's shared elements are accepted where "
       "they fit",
       { "var cs = [1]; var ds = [2.5];",
-        /* a fresh row widens; a dyn literal keeps each array's type */
-        "var r = [[2], ds]; assert(array_storage(r[0]) == \"float\");",
+        /* a fresh row widens for a declared element type; an inferred
+         * or a dyn literal keeps each array's type */
+        "array<array<float>> r = [[2], ds];",
+        "assert(array_storage(r[0]) == \"float\");",
+        "var ri = [[2], ds]; assert(array_storage(ri[0]) == \"int\");",
         "var dyn d = [cs, ds]; assert(array_storage(d[0]) == \"int\");",
         "var c = cast<array<array<float>>>([cs]); c[0][0] = 9.5;",
         "assert(cs[0] == 1);",
@@ -4734,13 +4834,12 @@ static const std::vector<test> tests =
           "    for (var j = 0; j < 2; j++)",
           "        f += mix[j][i] * 1.0;",
           "assert(f == 10.0);",
-          /* #94: the shape the ABOVE is not - `mix[j][i]` reads through
-           * LoadElem2INT (int rows, int elem; only the * promotes). MIXED
-           * rows make the joined elem type float while one row's storage
-           * stays flat INT, so THIS read is LoadElem2Float over an int
-           * row: the inline float tier must DECLINE it to the promoting
-           * helper - with its kind guard removed it reads int bits as a
-           * double, and this exact-sum assert catches that. */
+          /* #94: MIXED rows. They made the joined elem type float while
+           * one row stayed flat INT - a LoadElem2Float over an int row.
+           * A container component keeps its exact type now (2026-12-04),
+           * so `mr` is an array<dyn> whose rows keep their own types and
+           * this read is untyped; the promote arms are reached through
+           * an image (jit_elem2_promote_image). */
           "var mr = [[1.0, 2.0], [3, 4]];",
           "var g = 0.0;",
           "for (var i = 0; i < 2; i++)",
@@ -19804,7 +19903,7 @@ static const std::vector<test> tests =
       &typeid(TypeMismatchEx) },
     { "inferred nested stores that fit still work",
       { "var w = [[1, 2.5]]; w[0][0] = 3; assert(w[0][0] == 3.0);",
-        "var h = [[1], [\"x\"]]; h[0][0] = \"y\"; assert(h[0][0] == \"y\");",
+        "var h = [[1], [\"x\"]]; h[1][0] = \"y\"; assert(h[1][0] == \"y\");",
         "var u = [[]]; append(u[0], 7); assert(u[0][0] == 7);",
         "var d = {\"k\": {\"j\": 1}}; d.k.j = 2; assert(d.k.j == 2);" } },
     { "field / nested element stores that fit still work (and widen)",
@@ -41767,6 +41866,115 @@ static bool myv_untrusted_proven_arms()
 }
 
 /*
+ * The int-row PROMOTE arms of a nested float read: LoadElem2Float over a
+ * row whose storage is INT. Our own compilation cannot make that shape
+ * any more - a container component keeps its exact type (maintainer,
+ * 2026-12-04), so `[[9.5], [30, 31]]` is an array<dyn> whose rows keep
+ * their own types, where it was an array<array<float>> holding int rows
+ * (the join this arm was reached through). An IMAGE still can: its
+ * proofs are input. So the float read's base is retargeted at an int
+ * matrix in a written image, which is then loaded - jitted on load, its
+ * proofs untrusted - and run: the interpreter's ints arm
+ * (vm_load_elem_float_core) and the JIT's cvtsi2sd arm must both give
+ * the exact sum, and the JIT's must be the arm that served the reads.
+ * Watched: the arm's kind test removed reads the int bits as doubles.
+ */
+static bool jit_elem2_promote_image()
+{
+#if !ML_UNTRUSTED_CHECKS
+    return true;
+#else
+    const char *src =
+        "var mf = [[0.5], [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5],\n"
+        "          [9.5, 9.5, 9.5, 9.5, 9.5, 9.5, 9.5, 9.5]];\n"
+        "var mi = [[0], [30, 31, 32, 33, 34, 35, 36, 37],\n"
+        "          [40, 41, 42, 43, 44, 45, 46, 47]];\n"
+        "var s = 0.0; var j = int(runtime(0));\n"
+        "while (j < 16) { s = s + mf[1 + (j % 2)][j % 8]; j++; }\n"
+        "print(s, len(mi));";
+    std::string tdir = "/tmp";
+    for (const char *var : { "TMPDIR", "TEMP", "TMP" }) {
+        const std::optional<std::string> e = env_get(var);
+        if (e && !e->empty()) { tdir = *e; break; }
+    }
+    while (tdir.size() > 1 && (tdir.back() == '/' || tdir.back() == '\\'))
+        tdir.pop_back();
+    const std::string path = tdir + "/mylang-myv-elem2promote.myv";
+
+    const ExecEngine saved = g_exec_engine;
+    const bool saved_jit = g_jit_enabled;
+    g_exec_engine = ExecEngine::Vm;
+    bool ok = true;
+    /* the JIT-off run first (the interpreter's arm), then - where there
+     * is a JIT - the native one */
+    for (int jit = 0; jit < (ML_JIT_SUPPORTED ? 2 : 1); jit++) {
+        try {
+            g_jit_enabled = false;
+            std::vector<Tok> toks;
+            lexer(src, 1, toks);
+            ParseContext pc(TokenStream(toks), true);
+            unique_ptr<Construct> root = pBlock(pc);
+            mark_implicit_globals(root.get(), {});
+            infer_types(root.get(), true);
+            run_optimizers(root.get());
+            VmProgram prog = vm_compile(root.get(), /*jit=*/false);
+            int32_t islot = -1;
+            for (size_t i = 0; i < prog.root.slot_names.size(); i++)
+                if (prog.root.slot_names[i] == "mi")
+                    islot = static_cast<int32_t>(i);
+            int patched = 0;
+            for (Instr &in : prog.root.code)
+                if (in.op == OpCode::LoadElem2Float) {
+                    in.target2 = islot;
+                    patched++;
+                }
+            if (islot < 0 || patched != 1) {
+                fprintf(stderr, "elem2-promote: expected one LoadElem2Float "
+                                "and a slot named mi (%d, %d) - the shape "
+                                "changed\n", patched, islot);
+                ok = false;
+                break;
+            }
+            myv_write(prog, path, MyvSourceRef());
+            g_jit_enabled = jit != 0;
+            MyvSource ms;
+            VmProgram loaded = myv_read(path, ms);
+            const unsigned long e0 = g_jit_elem2_fast;
+            std::ostringstream cap;
+            std::streambuf *old_buf = std::cout.rdbuf(cap.rdbuf());
+            std::string ex;
+            try {
+                vm_run(loaded);
+            } catch (Exception &e) {
+                ex = e.name;
+            }
+            std::cout.rdbuf(old_buf);
+            const unsigned long served = g_jit_elem2_fast - e0;
+            /* 16 reads of rows 1 and 2: 16 * 30 + 8 * 10 + 2 * 28 */
+            if (cap.str() != "616.000000 3 \n" || !ex.empty()) {
+                fprintf(stderr, "elem2-promote [jit %d]: got \"%s\" (ex: "
+                                "%s)\n", jit, cap.str().c_str(), ex.c_str());
+                ok = false;
+            }
+            if (jit && served != 16) {
+                fprintf(stderr, "elem2-promote: the inline arm served %lu "
+                                "of the 16 reads\n", served);
+                ok = false;
+            }
+        } catch (Exception &e) {
+            fprintf(stderr, "elem2-promote [jit %d]: setup threw %s: %s\n",
+                    jit, e.name, e.msg ? e.msg : "");
+            ok = false;
+        }
+        remove(path.c_str());
+    }
+    g_exec_engine = saved;
+    g_jit_enabled = saved_jit;
+    return ok;
+#endif
+}
+
+/*
  * #124(a): at K=4 with five hot locals the scan used THREE registers.
  * The loop's scratch temp won a contest (evicting local `c`), the
  * caller then stripped every temp (v1 pins locals only) and the freed
@@ -44011,21 +44219,9 @@ static bool jit_elem_slice_and_promote()
           "    return s; }",
           "print(f(mk()));" }, 16, 0 },
 
-      /*
-       * Case 3, the PROMOTE arm: the float join comes from an unread
-       * float row, so all 16 counted reads hit INT rows under
-       * LoadElem2Float - each is a cvtsi2sd promote (they used to
-       * decline; with the arm removed this exact count reads 0).
-       */
-      { "nested float reads over INT rows: the cvtsi2sd promote arm",
-        { "var m = [[9.5],",
-          "         [30, 31, 32, 33, 34, 35, 36, 37],",
-          "         [40, 41, 42, 43, 44, 45, 46, 47]];",
-          "func f(m) {",
-          "    var s = 0.0; var j = 0;",
-          "    while (j < 16) { s = s + m[1 + (j % 2)][j % 8]; j++; }",
-          "    return s; }",
-          "print(f(m));" }, 0, 16 },
+      /* (the PROMOTE arm - int rows under LoadElem2Float - has its own
+       * check, jit_elem2_promote_image: a container component keeps its
+       * exact type since 2026-12-04, so only a loaded image reaches it) */
     };
 
     bool ok = true;
@@ -64013,6 +64209,9 @@ static const std::vector<extra_check> extra_checks =
     { "myv: a codegen-PROVEN arm on an image takes its defined fallback in "
       "every build (fat-845 float operand, fat-260 unpack base)",
       myv_untrusted_proven_arms },
+    { "myv: a nested FLOAT read over INT rows in an image promotes, in "
+      "the interpreter and the JIT's cvtsi2sd arm",
+      jit_elem2_promote_image },
     { "myv: a loop preheader after a terminator keeps the stack model at "
       "the body depth (fat-291)",
       myv_terminator_before_region },

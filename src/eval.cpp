@@ -3842,6 +3842,21 @@ struct NumShape {
     std::unique_ptr<NumShape> sub;       /* arr: element, dict: value */
 };
 
+/* Are two shapes the same, a component still unfilled (`bot`) matching
+ * anything? Two containers join only then: a container keeps its exact
+ * type (StaticTypeArena::component_join), so `[[1], [2.5]]` widens
+ * neither row - the inferencer types it array<dyn>. */
+static bool shape_same(const NumShape &a, const NumShape &x)
+{
+    if (a.k == NumShape::bot || x.k == NumShape::bot)
+        return true;
+    if (a.k != x.k)
+        return false;
+    /* (two shapes of one kind are both containers, each with a `sub`,
+     * or both scalars, with none) */
+    return !a.sub || shape_same(*a.sub, *x.sub);
+}
+
 void shape_join(NumShape &a, const NumShape &x)
 {
     using K = NumShape::Kind;
@@ -3859,7 +3874,8 @@ void shape_join(NumShape &a, const NumShape &x)
     const bool xn = x.k == K::b || x.k == K::i || x.k == K::f;
     if (an && xn) {
         a.k = std::max(a.k, x.k);
-    } else if (a.k == x.k && (a.k == K::arr || a.k == K::dict)) {
+    } else if (a.k == x.k && (a.k == K::arr || a.k == K::dict)
+               && shape_same(a, x)) {
         if (x.sub)
             shape_join(*a.sub, *x.sub);
     } else {

@@ -37,11 +37,11 @@ want("a nested dict", dict_stored, true);
 # ...an element only the run knows: the literal is not folded at all
 var dyn d4 = [[1, none], [int(runtime(2))]];
 want("an unfolded literal's row", tryset(d4[0], "s"), "stored");
-# ...the values a nested literal holds are still widened by the outer
-# literal's own type
+# ...and a nested literal keeps its own type: rows of two types are not
+# widened to a joined one (a container component keeps its exact type -
+# maintainer, 2026-12-04)
 var dyn d1 = [[1, 2.5], [3, 4]];
-want("widened rows", str(d1),
-     "[[1.000000, 2.500000], [3.000000, 4.000000]]");
+want("rows keep their types", str(d1), "[[1.000000, 2.500000], [3, 4]]");
 
 # ---- a copy keeps its source's type, folded or not
 var dyn c1 = clone([1, none]);

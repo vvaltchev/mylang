@@ -42,11 +42,12 @@ dict<str, array<int>> md = {};
 insert(md, "k", array(2));
 want("insert into a dict value", md["k"], [0, 0]);
 # (an inferred container is no declared place: the array(1) is an
-# array<dyn?>, and the fresh literal joins it - rule 4)
+# array<dyn?>, which is not the row's array<int>, so the element is
+# `dyn` and each row keeps its own type - maintainer, 2026-12-04)
 var mi = [[1]];
 append(mi, array(1));
-want("append into an inferred container", typestr(mi),
-     "array<array<dyn?>>");
+want("append into an inferred container", typestr(mi), "array<dyn>");
+want("...the first row keeps its ints", array_storage(mi[0]), "int");
 
 var cc = int(runtime(1)) > 0;
 array<int> ta = cc ? array(2) : array(3);

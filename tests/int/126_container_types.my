@@ -37,9 +37,15 @@ var a2 = [rt(1), 2];
 want("dyn element", int_ctype(a2), "array<dyn>");
 var dyn d = [1, 2];              want("dyn var", int_ctype(d), "array<dyn?>");
 array<float> f = [1, 2];         want("declared", int_ctype(f), "array<float>");
+# (rows of two types: the element is `dyn` and each row keeps its own -
+# here none, as a literal under a `dyn` element has no type of its own;
+# rows of one type make a typed nest - maintainer, 2026-12-04)
 var n = [[1], [rt(2)]];
-want("nested outer", int_ctype(n), "array<array<dyn>>");
-want("nested inner", int_ctype(n[0]), "array<dyn>");
+want("mixed rows outer", int_ctype(n), "array<dyn>");
+want("mixed rows inner", int_ctype(n[0]), "untyped");
+var n2 = [[rt(1)], [rt(2)]];
+want("nested outer", int_ctype(n2), "array<array<dyn>>");
+want("nested inner", int_ctype(n2[0]), "array<dyn>");
 var w = [1, 2]; w[0] = 2.5;
 want("widened var", int_ctype(w), "array<float>");
 var m = {"a": 1};                want("dict", int_ctype(m), "dict<str,int>");

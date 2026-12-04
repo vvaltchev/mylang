@@ -676,6 +676,7 @@ private:
     bool value_fits_type(const EvalValue &v, StaticTypeRef d);
     StaticTypeRef literal_dest_type(Expr14 *e);
     StaticTypeRef literal_into(Construct *rv, StaticTypeRef dest);
+    void flow_literals_into(Construct *e, StaticTypeRef dest);
     bool fresh_fits(StaticTypeRef t, StaticTypeRef d);
     void stamp_literal_into(Construct *rv, StaticTypeRef dest);
     void stamp_literal_repr(Construct *lit, StaticTypeRef dest);
@@ -703,6 +704,7 @@ private:
                           const std::string &what);
     void check_elems_into(Construct *src, StaticTypeRef dest,
                           const std::string &what);
+    bool flow_kinds_fit(Construct *rv, StaticTypeRef dest);
     void check_type_exact(StaticTypeRef r, StaticTypeRef dest,
                           const std::string &what, Construct *at);
     void check_lit_elems_exact(Construct *lit);
@@ -5120,10 +5122,17 @@ void Inferencer::annotate_hints(Construct *n)
     }
     if (ctag(n) == ConstructType::ret) {
         auto *r = static_cast<ReturnStmt *>(n);
-        if (hint_func && r->elem && !hint_func->is_template)
+        if (hint_func && r->elem && !hint_func->is_template) {
             r->ret_coerce = numeric_widen(hint_func->ret,
                                           type_of(r->elem.get()));
+            flow_literals_into(r->elem.get(), hint_func->ret);
+        }
     }
+    /* (a selection's arms, wherever it is written: an outer place - a
+     * variable, a return - stamped them first, with its wider type) */
+    if (ctag(n) == ConstructType::ternary
+            || ctag(n) == ConstructType::coalesce)
+        flow_literals_into(n, t);
     if (ctag(n) == ConstructType::expr14) {
         auto *e = static_cast<Expr14 *>(n);
         /* (ctag is null-safe) */
@@ -6327,8 +6336,7 @@ void Inferencer::set_array_repr_hint(Expr14 *e)
      * time - a TypeErrorEx in a well-typed program. The types are final
      * here, so the variable's no longer joins the literal's own.
      */
-    if (StaticTypeRef d = literal_into(e->rvalue.get(), ty))
-        stamp_literal_into(e->rvalue.get(), d);
+    flow_literals_into(e->rvalue.get(), ty);
 
     /*
      * A `dyn`-typed destination (`var dyn d = ...`) means "I want a polymorphic
@@ -7266,8 +7274,7 @@ StaticTypeRef Inferencer::static_type_from_value(const EvalValue &v,
                 for (size_type i = 1; i < n; i++) {
                     const StaticTypeRef t = static_type_from_value(
                         obj_elem_value(ov[arr.offset() + i]));
-                    StaticTypeRef j = A.join(el, t);
-                    el = j ? j : A.mixed(el, t);
+                    el = A.component_join(el, t);
                 }
                 return A.array_of(held(el));
             }
@@ -7279,8 +7286,7 @@ StaticTypeRef Inferencer::static_type_from_value(const EvalValue &v,
             for (size_type i = 1; i < view.size(); i++) {
                 const StaticTypeRef t =
                     static_type_from_value(view[i].get(), st);
-                StaticTypeRef j = A.join(el, t);
-                el = j ? j : A.mixed(el, t);
+                el = A.component_join(el, t);
             }
             return A.array_of(held(el));
         }
@@ -7306,14 +7312,11 @@ StaticTypeRef Inferencer::static_type_from_value(const EvalValue &v,
                 StaticTypeRef kt = static_type_from_value(kv.first, st);
                 StaticTypeRef vt = static_type_from_value(kv.second.get(), st);
                 if (!kty) {
-                    StaticTypeRef jv = dft ? A.join(dft, vt) : vt;
                     kty = kt;
-                    val = jv ? jv : A.mixed(dft, vt);
+                    val = dft ? A.component_join(dft, vt) : vt;
                 } else {
-                    StaticTypeRef jk = A.join(kty, kt);
-                    StaticTypeRef jv = A.join(val, vt);
-                    kty = jk ? jk : A.mixed(kty, kt);
-                    val = jv ? jv : A.mixed(val, vt);
+                    kty = A.component_join(kty, kt);
+                    val = A.component_join(val, vt);
                 }
             }
             return A.dict_of(held(kty), held(val));
@@ -7380,8 +7383,7 @@ StaticTypeRef Inferencer::type_of_node(const Construct *e)
             const StaticTypeRef t = type_of(la->elems[i].get());
             if (is_unknown(static_type_resolve(t)))
                 return A.array_of(bottom);
-            StaticTypeRef j = A.join(el, t);
-            el = j ? j : A.mixed(el, t);
+            el = A.component_join(el, t);
         }
         return A.array_of(held(el));
     }
@@ -7395,10 +7397,8 @@ StaticTypeRef Inferencer::type_of_node(const Construct *e)
         for (size_t i = 1; i < ld->elems.size(); i++) {
             const StaticTypeRef ki = type_of(ld->elems[i]->key.get());
             const StaticTypeRef vi = type_of(ld->elems[i]->value.get());
-            StaticTypeRef jk = A.join(k, ki);
-            StaticTypeRef jv = A.join(val, vi);
-            k = jk ? jk : A.mixed(k, ki);
-            val = jv ? jv : A.mixed(val, vi);
+            k = A.component_join(k, ki);
+            val = A.component_join(val, vi);
         }
         return A.dict_of(held(k), held(val));
     }
@@ -8835,8 +8835,30 @@ void Inferencer::accumulate_assign(Expr14 *e)
         if (!ct)
             ct = literal_into(e->rvalue.get(),
                               fixed_elem_dest(store_base_of(e), false));
-        if (!ct)
+        if (!ct) {
             ct = type_of(e->rvalue.get());
+            /* A container literal that does not fit a DECLARED variable:
+             * name the element that does not, as the check pass does,
+             * before the declared-type check refuses the literal's own
+             * type - which is `dyn` where a shared row meets another
+             * type (a container component keeps its exact type), a type
+             * the program never wrote */
+            Construct *rv = e->rvalue.get();
+            auto *id = node_cast<Identifier>(e->lvalue.get());
+            TypeSym *ts = id ? user_sym(id) : nullptr;
+            StaticTypeRef d = ts ? fixed_type(ts) : nullptr;
+            /* (only where every container in it meets a place of its
+             * own kind: one of the other kind is refused below, by the
+             * declared-type check, with the whole literal's type) */
+            if (d && !has_unknown(static_type_resolve(ct))) {
+                d = strip(static_type_resolve(d));
+                if ((ctag(rv) == ConstructType::lit_arr
+                     || ctag(rv) == ConstructType::lit_dict)
+                    && flow_kinds_fit(rv, d))
+                    check_flow_exact(rv, d,
+                                     "'" + std::string(id->uid->val) + "'");
+            }
+        }
     } else {
         StaticTypeRef l = type_of(e->lvalue.get());
         StaticTypeRef r = type_of(e->rvalue.get());
@@ -9155,6 +9177,38 @@ StaticTypeRef Inferencer::literal_into(Construct *rv, StaticTypeRef dest)
         && t != ConstructType::lit_obj)
         return nullptr;
     return literal_fits(rv, dest) ? dest : nullptr;
+}
+
+/*
+ * A container literal that FLOWS into a joined result - a variable's
+ * value, an arm of a `?:` or a `??`, a returned value - is built for the
+ * joined type, as fresh containers keep joining (#98): `c ? [1] : [2.5]`
+ * is an array<float>, and its `[1]` was built with int storage, so a
+ * float store the compiler accepted was refused at run time. A literal
+ * an outer place already built for its type is left as it is.
+ */
+void Inferencer::flow_literals_into(Construct *e, StaticTypeRef dest)
+{
+    switch (ctag(e)) {
+    case ConstructType::ternary: {
+        auto *te = static_cast<TernaryExpr *>(e);
+        flow_literals_into(te->thenExpr.get(), dest);
+        flow_literals_into(te->elseExpr.get(), dest);
+        return;
+    }
+    case ConstructType::coalesce: {
+        auto *co = static_cast<CoalesceExpr *>(e);
+        flow_literals_into(co->lhs.get(), dest);
+        flow_literals_into(co->rhs.get(), dest);
+        return;
+    }
+    default:
+        if (lit_coerce_by_parent.count(e))
+            return;
+        if (StaticTypeRef d = literal_into(e, dest))
+            stamp_literal_into(e, d);
+        return;
+    }
 }
 
 /* rule 1: does a builtin's new container of type `t` fit `d` - each
@@ -9724,6 +9778,47 @@ void Inferencer::check_flow_exact(Construct *rv, StaticTypeRef dest,
     check_type_exact(type_of(rv), dest, what, rv);
 }
 
+/* Does every container literal `rv` is made of meet a place of its own
+ * kind in `dest` (its other elements are compared by their top kind)?
+ * check_flow_exact takes it as given - the check pass refuses a container
+ * of the other kind before it runs - so the declared-literal message asks
+ * this first. A sum, a slice or a selection among the elements answers
+ * no: the whole literal's type is reported then, as before. */
+bool Inferencer::flow_kinds_fit(Construct *rv, StaticTypeRef dest)
+{
+    const StaticTypeRef l = strip(static_type_resolve(dest));
+    if (l->kind != StaticTypeKind::Array && l->kind != StaticTypeKind::Dict)
+        return true;
+    switch (ctag(rv)) {
+    case ConstructType::lit_arr:
+        if (l->kind != StaticTypeKind::Array)
+            return false;
+        for (auto &e : static_cast<LiteralArray *>(rv)->elems)
+            if (!flow_kinds_fit(e.get(), l->elem))
+                return false;
+        return true;
+    case ConstructType::lit_dict:
+        if (l->kind != StaticTypeKind::Dict)
+            return false;
+        for (auto &kv : static_cast<LiteralDict *>(rv)->elems)
+            if (!flow_kinds_fit(kv->key.get(), l->key)
+                    || !flow_kinds_fit(kv->value.get(), l->val))
+                return false;
+        return true;
+    case ConstructType::expr04:
+    case ConstructType::slice:
+    case ConstructType::ternary:
+    case ConstructType::coalesce:
+        return false;
+    default:
+        break;
+    }
+    const StaticTypeRef t = strip(static_type_resolve(type_of(rv)));
+    return (t->kind != StaticTypeKind::Array
+            && t->kind != StaticTypeKind::Dict)
+        || t->kind == l->kind;
+}
+
 /* A NEW array of type `dest` made of `src`'s elements: an array sum (each
  * operand's), a slice (the sliced array's) - each element lands in
  * `dest`'s */
@@ -9971,12 +10066,22 @@ void Inferencer::check_declared_store(Expr14 *e)
         vt = binop_result(compound_binop(e->op), type_of(lv),
                           type_of(e->rvalue.get()));
     }
-    check_value_into(dest, vt, field, e->rvalue.get());
-    /* (a new container's shared elements: check_flow_exact) */
-    if (e->op == Op::assign)
+    /* A new container's shared elements (check_flow_exact) are checked
+     * FIRST where every container in it meets a place of its own kind:
+     * a shared row beside a row of another type makes the literal's own
+     * type `dyn` (a container component keeps its exact type), and the
+     * refusal then names that row, not a type the program never wrote -
+     * as a declared variable's does (accumulate_assign) */
+    const bool flow = e->op == Op::assign;
+    const bool flow_first = flow && flow_kinds_fit(e->rvalue.get(), dest);
+    if (!flow_first)
+        check_value_into(dest, vt, field, e->rvalue.get());
+    if (flow)
         check_flow_exact(e->rvalue.get(), dest,
                          field.empty() ? std::string("the target element")
                                        : "field '" + field + "'");
+    if (flow_first)
+        check_value_into(dest, vt, field, e->rvalue.get());
 }
 
 /* check_declared_store's twin for append / push / insert into a container

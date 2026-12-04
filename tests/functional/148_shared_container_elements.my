@@ -2,8 +2,9 @@
 # exact*): a container another name holds, put into a NEW container - a
 # literal, an array sum, an append, an element store - is shared, so it
 # must have exactly the new container's element type. These are the
-# shapes that compile: a fresh row takes the container's type, a `dyn`
-# container keeps each array's own, a cast copies. (The refused shapes
+# shapes that compile: a fresh row takes a declared container's type, an
+# inferred or `dyn` container keeps each array's own, a cast copies.
+# (The refused shapes
 # are the `rule 1: a shared ...` -rt rows.) With no types (-nti) a fresh
 # row is built from its own values, so that check is made typed only.
 var typed = typestr(runtime(0)) == "dyn";
@@ -19,8 +20,8 @@ func want(str what, opt dyn got, opt dyn exp) {
 var cs = [int(runtime(1))];
 var ds = [2.5];
 
-# ---- a fresh row is built for the outer array's element type
-var r = [[2], ds];
+# ---- a fresh row is built for a DECLARED outer array's element type
+array<array<float>> r = [[2], ds];
 if (typed) {
     r[0][0] = 1.5;
     want("a fresh row takes floats", r[0][0], 1.5);
@@ -28,6 +29,14 @@ if (typed) {
 want("...and the shared one is the same array", r[1] == ds, true);
 ds[0] = 3.5;
 want("...shared", r[1][0], 3.5);
+
+# ---- an inferred one keeps each row's own type (maintainer, 2026-12-04):
+# two different container types make the element `dyn`, and neither row
+# is converted
+var ri = [[2], ds];
+want("an inferred outer is an array<dyn>", typestr(ri), "array<dyn>");
+want("...the fresh row keeps its ints", array_storage(ri[0]), "int");
+want("...the shared one is the same array", ri[1] == ds, true);
 
 # ---- the same type: shared, in a literal, an append, a store, a sum
 var rows = [cs];

@@ -1605,7 +1605,15 @@ Key rules:
     which return the array they were given), a slice, an array sum, a
     `cast`: the join of what is put into it, an int widened beside a
     float and mixed kinds `dyn`. So `var a = [1]; a[0] = "s";` is an
-    `array<dyn>`. An explicit `none` stored into one makes its element
+    `array<dyn>`. A container put into it keeps its OWN exact type, so
+    two containers of different types make that element `dyn` rather
+    than being joined inside: `var m = [[1]]; append(m, [2.5]);` is an
+    `array<dyn>` whose first row is still the `array<int>` it was, and
+    its second an `array<float>` (joining inside would make both rows
+    `array<float>`, changing the row already there). Rows of one type
+    still make a typed nest (`[[1], [2]]` is an `array<array<int>>`, and
+    `[[], [1]]` too - an empty row takes its peers' type). An explicit
+    `none` stored into one makes its element
     nullable: `var a = [1, 2]; a[0] = none;` is an `array<int?>` (an
     EMPTY container is the exception: `[]` with nothing filled in has
     no element type yet). A container that holds only `none`s has no
@@ -1616,7 +1624,8 @@ Key rules:
     `array<int?> a = [none];`, it is that place's type. `a + b` of two
     arrays is a new array of the two element types' join: `[1] + [1.5]`
     is an `array<float>` (the ints widened), `[1] + ["x"]` an
-    `array<dyn>`. What a new container is MADE OF does not change, though:
+    `array<dyn>`, and `[[1]] + [[1.5]]` an `array<dyn>` (two row
+    types). What a new container is MADE OF does not change, though:
     a container another name holds, put into it - an element of a literal,
     a key or value of a dict literal, an operand's element in an array sum,
     an `append`, an element store - is the same container, shared, so it
@@ -1626,11 +1635,11 @@ Key rules:
 
     ```C#
     var cs = [1]; var ds = [2.5];
-    var r = [[2], ds];    # an array<array<float>>: [2] is built of floats
-    var e = [cs, ds];     # TypeMismatchEx: an element of 'e' has type
-                          # 'array<float>' but the container it is given
-                          # is an 'array<int>'
-    var dyn m = [cs, ds]; # fine: m's elements are each array's own
+    array<array<float>> r = [[2], ds];  # [2] is built of floats
+    array<array<float>> e = [cs, ds];   # TypeMismatchEx: an element of
+                          # 'e' has type 'array<float>' but the container
+                          # it is given is an 'array<int>'
+    var m = [cs, ds];     # an array<dyn>: each array is its own type
     ```
 
     To change a
@@ -4527,8 +4536,13 @@ static element (value) type, and a ternary or `??` result at the type its two
 arms join to. So `[1, 2.5]` is an `array<float>` holding `1.0` and `2.5`,
 `[true, 3]` an `array<int>` holding `1` and `3`, `{"a": 1, "b": 2.5}` a
 `dict<str,float>`, `flag ? 1 : 2.5` a `float`, and `x ?? 2.5` a float for an
-`opt int` `x`. Nested literals follow the outer type: in `[[1, 2.5], [3, 4]]`,
-an `array<array<float>>`, the second row holds `3.0` and `4.0`. A constant
+`opt int` `x`; a container literal written as an arm or returned is built the
+same way (`flag ? [1] : [2.5]` is an `array<float>` holding `1.0`). A nested
+literal keeps its OWN type, since a container's type is exact: in
+`[[1, 2.5], [3, 4]]` the rows are an `array<float>` and an `array<int>`, so
+the whole is an `array<dyn>` and the second row still holds `3` and `4`;
+rows of one type make a typed nest (`[[1, 2.5], [3.5]]` is an
+`array<array<float>>`). A constant
 array that is merely *named* inside another keeps its own type
 (`const A = [3, 4]; const N = [[1, 2.5], A];` leaves `A` an `array<int>`).
 Where the outer type is a declared one, its element type decides

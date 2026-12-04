@@ -243,7 +243,9 @@ New open point found by the measurement:
 The maintainer was away and asked for reasonable choices, to be reviewed
 later. Each is marked with what it would take to reverse it.
 
-**Choices 1-3 CONFIRMED by the maintainer, 2026-11-27**, with one
+**Choices 5 and 6 CONFIRMED and 4 AMENDED by the maintainer,
+2026-12-04 (below).** **Choices 1-3 CONFIRMED by the maintainer,
+2026-11-27**, with one
 direction for 2: the compiler names the function being called every time
 it can - only a call whose callee depends on a run-time value (several
 candidates, which run their bases - rule 8.2's decision - and the JIT's
@@ -268,9 +270,28 @@ decide, and a `dyn` element held the none).
    `array<int> + array<float>` is `array<float>`, `array<int> +
    array<str>` is `array<dyn>`; the result is new, nothing aliases.
 4. **The design of section 7 (fresh containers keep joining) is taken.**
-5. **`dyn x;` with no initial value is refused**: `dyn` has no zero
-   value, and rule 3 forbids `none`. `dyn? x;` starts as `none`.
-6. **`array(n)` fills the element type's ZERO VALUE** (Go's `make`):
+   **AMENDED by the maintainer, 2026-12-04:** a container COMPONENT
+   keeps its exact type. Fresh containers still join, but two containers
+   of different types meeting as elements (keys, values) make that
+   component `dyn` - `[[1]]` then `append(a, [2.5])` is an `array<dyn>`
+   whose first row stays an `array<int>` - where the join used to reach
+   inside them (an `array<array<float>>`, the row already there rebuilt
+   as floats; `[[1], ["s"]]` an `array<array<dyn>>`, every row general).
+   His reasons: a row must not change type because another arrived, and
+   `array<dyn>` is the cheaper of the two. Scalars still widen, an
+   unfilled row still fills, rows of one type still make a typed nest.
+   Consequences: item 2's refusals of a shared row beside a row of
+   another type are gone (the element is `dyn`; a declared element type
+   still refuses one), and a store of the wrong kind into a row through
+   the `dyn` element is refused at run time by the row's own type.
+   Found on the way (#98): a literal in a `?:` / `??` arm or a `return`
+   was built for its own type, not the join (`c ? [1] : [2.5]` an
+   `array<float>` with int storage); it is built for the join now.
+5. **(CONFIRMED 2026-12-04) `dyn x;` with no initial value is refused**:
+   `dyn` has no zero value, and rule 3 forbids `none`. `dyn? x;` starts
+   as `none`.
+6. **(CONFIRMED 2026-12-04) `array(n)` fills the element type's ZERO
+   VALUE** (Go's `make`):
    `""` for a `str`, a fresh `[]` / `{}` for a container, a zero struct,
    as `T x;` does - where it filled `none` into elements typed `str`,
    which the engines then read three different ways (below). An element

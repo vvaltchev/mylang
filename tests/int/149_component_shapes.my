@@ -1,0 +1,85 @@
+# INT-ENGINES: tw default nj nc nbi noopt ni
+#
+# INT unit (choice 4 amended, 2026-12-04): two containers meeting as the
+# components of one container join only when they have the SAME SHAPE
+# (same_container_shape, statictype.cpp) - else that component is `dyn`
+# and each keeps its own type. Every arm of the shape test:
+#  - a box's element: equal (box<int> twice) or not (box<int>, box<float>);
+#  - a function's signature: the same arity, compatible parameters and
+#    a compatible result;
+#  - a dict's key and value;
+#  - a struct: the same definition.
+# And the constant twin (shape_same / shape_widen, eval.cpp): a constant's
+# rows of one shape widen their scalars to the joined kind, bools included,
+# in an array and in a dict; a row with nothing to widen is kept as it is.
+# A store of a new row into a declared field or a nested element checks
+# the row's type first when it is a sum (check_declared_store).
+
+func f1(int x) => x;
+func f2(int x) => x + 1;
+func g1(float x) => x;
+func h2(int x, int y) => x + y;
+func r1(int x) => 1.5;
+struct P { int x; }
+struct Q { int x; }
+
+assert(typestr([[box(1)], [box(2)]]) == "array<array<box<int>>>");
+assert(typestr([[box(1)], [box(2.5)]]) == "array<dyn>");
+assert(typestr([[f1], [f2]]) == "array<array<func(int)->int>>");
+assert(typestr([[f1], [g1]]) == "array<dyn>");
+assert(typestr([[f1], [h2]]) == "array<dyn>");
+assert(typestr([[f1], [r1]]) == "array<dyn>");
+assert(typestr([{"a": [1]}, {"b": [2]}]) == "array<dict<str,array<int>>>");
+assert(typestr([{"a": [1]}, {"a": [2.5]}]) == "array<dyn>");
+assert(typestr([{[1]: 1}, {[2.5]: 1}]) == "array<dyn>");
+assert(typestr([[P(1)], [P(2)]]) == "array<array<P>>");
+assert(typestr([[P(1)], [Q(1)]]) == "array<dyn>");
+
+# the values: each row keeps what it holds
+var bx = [[box(1)], [box(2.5)]];
+assert(*bx[0][0] == 1 && *bx[1][0] == 2.5);
+var fs = [[f1], [g1]];
+assert(fs[0][0](3) == 3 && fs[1][0](0.5) == 0.5);
+
+const N = [[1, true], [2, 3]];
+assert(str(N) == "[[1, 1], [2, 3]]" && typestr(N) == "array<array<int>>");
+const F = [1.5, true];
+assert(str(F) == "[1.500000, 1.000000]" && typestr(F) == "array<float>");
+const D = [{"a": 1, "b": true}, {"c": 2}];
+assert(str(D) == "[{\"a\": 1, \"b\": 1}, {\"c\": 2}]");
+assert(typestr(D) == "array<dict<str,int>>");
+
+# A row whose values are not of one kind yet - the values of a dict
+# holding `dyn` values, a dict built from pairs - widens with the rows of
+# its shape: a new one is rebuilt, a constant's row is copied read-only
+const dict<str, dyn> DV = {"a": 1, "b": true};
+const M2 = [values(DV), [2, 3]];
+assert(str(M2) == "[[1, 1], [2, 3]]" && typestr(M2) == "array<array<int>>");
+const V = values(DV);
+const M3 = [V, [2, 3]];
+assert(str(M3) == "[[1, 1], [2, 3]]" && typestr(M3) == "array<array<int>>");
+const E = [dict([["a", 1], ["b", true]]), {"c": 2}];
+assert(str(E) == "[{\"a\": 1, \"b\": 1}, {\"c\": 2}]");
+assert(typestr(E) == "array<dict<str,int>>");
+const DP = dict([["a", 1], ["b", true]]);
+const E2 = [DP, {"c": 2}];
+assert(str(E2) == "[{\"a\": 1, \"b\": 1}, {\"c\": 2}]");
+const FI = [1, 2.5];
+assert(str(FI) == "[1.000000, 2.500000]" && typestr(FI) == "array<float>");
+
+# a new row that is a sum, stored into a declared field and into a nested
+# element: it is checked for its own type first, then for shared rows
+struct SR { array<array<int>> a; }
+SR sr = SR([[1]]);
+sr.a = [[1] + [2], [3]];
+assert(str(sr.a) == "[[1, 2], [3]]");
+var nest = [[[1]]];
+var outer = [nest];
+outer[0][0] = [[4] + [5]];
+assert(str(outer) == "[[[[4, 5]]]]");
+
+# a function's new array assigned to a variable (no argument list)
+func mk() { return [1, 2]; }
+var z = mk();
+assert(str(z) == "[1, 2]" && typestr(z) == "array<int>");
+print("ok");

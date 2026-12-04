@@ -1,0 +1,53 @@
+# A container literal that flows into a JOINED result - an arm of a `?:`
+# or a `??`, a returned value - is built for the joined type, as one
+# assigned to a variable is (fresh containers keep joining). `c ? [1] :
+# [2.5]` is an array<float>, and its `[1]` was built with int storage:
+# a float store the compiler accepted was refused at run time (rule 4,
+# storage follows the type). With no types (-nti) nothing joins.
+var typed = typestr(runtime(0)) == "dyn";
+var bad = 0;
+func want(str what, opt dyn got, opt dyn exp) {
+    if (got != exp) {
+        print("FAIL " + what + ": got " + str(got) + ", expected "
+              + str(exp));
+        bad++;
+    }
+}
+
+var c = int(runtime(1)) > 0;
+var t = c ? [1] : [2.5];
+if (typed) {
+    want("a ternary arm is built for the join", array_storage(t), "float");
+    t[0] = 3.5;
+    want("...so a float store fits", t[0], 3.5);
+}
+
+func pick(bool b) { if (b) { return [1]; } return [2.5]; }
+var r = pick(c);
+if (typed) {
+    want("a returned literal too", array_storage(r), "float");
+    r[0] = 3.5;
+    want("...fits", r[0], 3.5);
+}
+
+var mixed = c ? [1] : ["s"];
+if (typed) {
+    want("an arm joined to array<dyn> is general", array_storage(mixed),
+         "general");
+    mixed[0] = "t";
+    want("...so a string fits", mixed[0], "t");
+}
+
+var on = int(runtime(0)) > 0 ? [2.5] : none;
+var co = on ?? [1];
+if (typed) {
+    want("a ?? side", array_storage(co), "float");
+    co[0] = 4.5;
+    want("...fits", co[0], 4.5);
+}
+
+# in an argument and a nested expression the selection's own type
+print(str(c ? [1] : [2.5]), len(c ? [[1]] : [[2]]));
+
+assert(bad == 0);
+print("joined literals: ok");

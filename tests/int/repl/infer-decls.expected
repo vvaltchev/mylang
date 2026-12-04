@@ -95,7 +95,7 @@ Operator '=' is required when declaring a variable or a constant
     ^^
 >> => [1.000000, 2.000000]
 >> => [1.000000, 2.000000]
->> TypeMismatchEx: 'aa' is declared 'array<array<int>>' but is assigned 'array<array<dyn>>' at line 60, col 19:21
+>> TypeMismatchEx: 'aa' is declared 'array<array<int>>' but is assigned 'array<dyn>' at line 60, col 19:21
 
     array<array<int>> aa = [[1], ["x"]];
                       ^^

@@ -30,12 +30,17 @@ array<float?> f = [1, none, 2.5];
 assert(str(f) == "[1.000000, <none>, 2.500000]");
 
 # with no element type to follow - a generic `array`, a `dyn` variable,
-# no annotation - the literal is its own type: nested ones follow the
-# outer one
+# no annotation - the literal is its own type: its scalars join, and a
+# nested container keeps its own exact type, so two different ones make
+# the element `dyn` (maintainer, 2026-12-04: the rows are not widened)
 array g = [1, 2.5];
 assert(str(g) == "[1.000000, 2.500000]");
 var dyn dd = [[1, 2.5], [true]];
-assert(str(dd) == "[[1.000000, 2.500000], [1.000000]]");
+assert(str(dd) == "[[1.000000, 2.500000], [true]]");
 var y = [[1, 2], [1.5]];
-assert(str(y) == "[[1.000000, 2.000000], [1.500000]]");
+assert(str(y) == "[[1, 2], [1.500000]]");
+assert(typestr(y) == "array<dyn>");
+var y2 = [[1, 2], [3]];
+assert(str(y2) == "[[1, 2], [3]]");
+assert(typestr(y2) == "array<array<int>>");
 print("ok");

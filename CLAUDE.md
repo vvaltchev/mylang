@@ -5364,6 +5364,41 @@ decisions behind it: `plans/archived/type-inference.md`,
   value's, `min`/`max`, a function's returns, the lattice's own
   container join). A bare `dyn` there made the element order decide
   (`[none, 1, "s"]` was an `array<dyn>` holding a none).
+- **⛔ A CONTAINER COMPONENT KEEPS ITS EXACT TYPE: two containers joined
+  as the elements, keys or values of one are joined by
+  `StaticTypeArena::component_join`, which makes the component `dyn`
+  unless the two have the same shape (maintainer, 2026-12-04, amending
+  strict choice 4).** `[[1]]` then `append(a, [2.5])` is an `array<dyn>`
+  whose rows stay an `array<int>` and an `array<float>`; joining INSIDE
+  them made both rows `array<float>`, changing the one already there
+  (and, for a selection or a sum whose rows are not rebuilt, left an int
+  row under an `array<array<float>>` type - a float store the compiler
+  accepted, refused at run time). Same shape = equal at every level, a
+  component still unfilled or not settled matching anything, the
+  component's own `?` free (`[[1], none]` is an `array<array<int>?>`).
+  Scalars still widen. EVERY element join is a component join: the
+  lattice's (via `join_elem`), a literal's, a baked value's
+  (`static_type_from_value`) - and the PARSER's literal widening has the
+  same rule (`shape_same` in eval.cpp's `shape_join`), or a baked
+  `var a = [[1], [2.5]]` widened its row where `-nc` did not (RULE 2,
+  watched). A top-level join - a variable's values, a ternary, a return,
+  `min`/`max` of values - is an ordinary `join`, whose container arm
+  then joins the components this way. **And a container literal that
+  flows into a joined result is built for it** (`flow_literals_into`,
+  #98: a `?:` / `??` arm, a return, a variable's value, an outer place
+  first), or `c ? [1] : [2.5]` held an int row typed `array<float>`.
+  A nested float read over an INT row (`LoadElem2Float`'s promote arms,
+  interpreted and native) is now reached only by a loaded image, whose
+  proofs are input (`jit_elem2_promote_image`).
+  **A refusal names the shared row, not the `dyn` its literal is
+  typed:** a declared variable's literal (`accumulate_assign`) and a
+  store into a declared field or element (`check_declared_store`) ask
+  `check_flow_exact` FIRST - but only where `flow_kinds_fit` says every
+  container literal in it meets a place of its own kind.
+  `check_flow_exact` takes that as given (the check pass refused the
+  other kind before it, on every older path), and run before that
+  refusal it ABORTED on `array<array<int>> x = [{"a": 1}]` and on a sum
+  of the other kind: the gate found it, in a REPL session.
 - **Null narrowing** (`check_if`/`narrow_target`, check pass only): inside a
   proven branch a nullable var reads as non-opt — `if (x != none)` / `if (x)`
   (then), `if (x == none) ... else` (else), and the guard clause
