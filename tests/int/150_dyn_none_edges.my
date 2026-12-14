@@ -1,0 +1,112 @@
+# INT-ENGINES: tw default nj noopt
+#
+# INT unit (holes 1 and 2, plans/strict-container-types.md; README, "A
+# container built from one seen through `dyn`" and "a none read through
+# `dyn`"): the edges tests/functional/156 and 157 do not reach.
+#  - Hole 1: keys / values / dict of a source the compiler sees only
+#    through `dyn` take their type from that source at run time
+#    (ctype_from_src). A source with no type of its own (a container made
+#    in a `dyn` element), and pairs held as `dyn` (no array type for
+#    each pair), give an untyped result. A typed place still decides:
+#    the result passed to a `dyn` PARAMETER is not a declaration of one.
+#  - keys / values of a source typed as no dict refuse it at run time.
+#  - Hole 2: each value the compiler can see may be none through `dyn`
+#    (may_hold_none) - an element or field of a `dyn`, a builtin that
+#    returns one of a `dyn`'s elements (pop, top, min, max, get!, sum),
+#    one that copies such a value (runtime, clone, deepclone), a
+#    selection's arms - is checked where it lands in a `dyn` place, and
+#    passes when it is not none. A builtin result that is no element
+#    (abs) is not checked.
+#  - foreach unpacking rows an array holds as `dyn` binds non-null `dyn`
+#    variables (checked) - and `dyn?` ones when the rows are `dyn?`.
+
+var bad = 0;
+func want(str what, opt dyn got, opt dyn exp) {
+    if (got != exp) {
+        print("FAIL " + what + ": got " + str(got) + ", expected "
+              + str(exp));
+        bad++;
+    }
+}
+func sink(dyn x) => x;
+func refused_var(dyn c) {
+    try { var dyn v = c[0]; return v == 99; }
+    catch (TypeErrorEx) { return true; }
+}
+
+# containers made in a `dyn` element have no type of their own
+array<dyn> outer = [[["a", 1]], {"a": 1}];
+array<dyn> held_pairs = [["a", 1], ["b", 2]];
+array<int> ints = [1, 2];
+
+for (var i = 0; i < 3; i++) {
+    var dyn up = outer[0];
+    var dyn ud = outer[1];
+    want("dict of untyped pairs", int_ctype(dict(up)), "untyped");
+    want("keys of an untyped dict", int_ctype(keys(ud)), "untyped");
+    want("values of an untyped dict", int_ctype(values(ud)), "untyped");
+    var dyn hp = held_pairs;
+    want("dict of pairs held as dyn", int_ctype(dict(hp)), "untyped");
+    want("its content", dict(hp)["b"], 2);
+    var dyn clean = runtime({"a": 1});
+    want("keys into a dyn parameter", sink(keys(clean))[0], "a");
+
+    # keys / values of something typed as no dict
+    var k_refused = false;
+    try { keys(ints); } catch (TypeErrorEx) { k_refused = true; }
+    want("keys of an array", k_refused, true);
+    var v_refused = false;
+    try { values(ints); } catch (TypeErrorEx) { v_refused = true; }
+    want("values of an array", v_refused, true);
+
+    # hole 2: each may-hold-none read, not none here, lands
+    var dyn d = runtime([3, 1, 2]);
+    var dyn m = runtime({"k": 5});
+    var dyn v1 = clone(d[0]);          want("clone", v1, 3);
+    var dyn v2 = deepclone(d[1]);      want("deepclone", v2, 1);
+    var dyn v3 = top(d);               want("top", v3, 2);
+    var dyn v4 = min(d);               want("min", v4, 1);
+    var dyn v5 = max(d);               want("max", v5, 3);
+    var dyn v6 = get!(m, "k");         want("get!", v6, 5);
+    var dyn v7 = sum(d);               want("sum", v7, 6);
+    var dyn v8 = abs(d[0] - 9);        want("abs", v8, 6);
+    var dyn v9 = runtime(i) > 9 ? 0 : d[2];
+    want("selection's other arm", v9, 2);
+    var dyn w = clone(d);
+    var dyn v10 = pop(w);              want("pop", v10, 2);
+    # ...and a none from one is refused there
+    want("a none element refused", refused_var(runtime([none])), true);
+
+    # a multi-assignment from a literal whose elements cannot be none
+    var dyn a1 = 0;
+    var dyn b1 = 0;
+    a1, b1 = [i, i + 1];
+    want("multi-assign", a1 + b1, 2 * i + 1);
+    a1, b1 = [i, d[0]];
+    want("multi-assign through dyn", b1, 3);
+
+    # foreach unpacking rows held as `dyn`, and as `dyn?`
+    array<dyn> rows = [[1, 2], [3, 4]];
+    var s = 0;
+    foreach (var x, y in rows) { s += x * y; }
+    want("dyn rows", s, 14);
+    array<dyn?> orows = [[1, 2], [3, 4]];
+    s = 0;
+    foreach (var x, y in orows) { s += (x ?? 0) + (y ?? 0); }
+    want("dyn? rows", s, 10);
+    var dyn nr = runtime([[1, none]]);
+    var row_refused = false;
+    try { foreach (var x, y in nr) { s += x; } }
+    catch (TypeErrorEx) { row_refused = true; }
+    want("a none in a row refused", row_refused, true);
+
+    # a lambda whose result is `dyn`: checked at its return too
+    var lf = func(dyn c) { return c[0]; };
+    want("lambda result", lf(runtime([7])), 7);
+    var lf_refused = false;
+    try { lf(runtime([none])); } catch (TypeErrorEx) { lf_refused = true; }
+    want("lambda result none refused", lf_refused, true);
+}
+
+assert(bad == 0);
+print("ok");

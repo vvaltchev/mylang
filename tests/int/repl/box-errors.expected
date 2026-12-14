@@ -249,22 +249,26 @@ expected '>' to close 'box<...>' 'x'
 
     *dp += 1;
     ^^^^^^^^
->> >> TypeErrorEx: '*' needs a box, not none at line 83, col 1:4
+>> TypeErrorEx: 'dn' is declared 'dyn' but the value is none at line 82, col 14:32
 
-    *dn;
-    ^^^
+    var dyn dn = runtime([none])[0];
+                 ^^^^^^^^^^^^^^^^^^
+>> TypeErrorEx: '*' needs a box, not none at line 83, col 1:20
+
+    *runtime([none])[0];
+    ^^^^^^^^^^^^^^^^^^^
 >> TypeErrorEx: a box<str> cannot hold none at line 84, col 1:4
 
-    *sb = dn;
+    *sb = runtime([none])[0];
     ^^^
 >> TypeErrorEx: a box<P> cannot hold none at line 85, col 1:4
 
-    *dp = dn;
+    *dp = runtime([none])[0];
     ^^^
->> TypeErrorEx: box() of none: box the value it holds at line 86, col 5:7
+>> TypeErrorEx: box() of none: box the value it holds at line 86, col 5:23
 
-    box(dn);
-        ^^
+    box(runtime([none])[0]);
+        ^^^^^^^^^^^^^^^^^^
 >> => P(x: 3, y: 4.000000)
 >> TypeErrorEx: '*' needs a box, not a P at line 88, col 1:4
 

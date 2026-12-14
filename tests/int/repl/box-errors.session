@@ -80,10 +80,10 @@ var dyn dp = box(P(1, 2.0))
 *dp = 5
 *dp += 1
 var dyn dn = runtime([none])[0]
-*dn
-*sb = dn
-*dp = dn
-box(dn)
+*runtime([none])[0]
+*sb = runtime([none])[0]
+*dp = runtime([none])[0]
+box(runtime([none])[0])
 var dyn pv = P(3, 4.0)
 *pv
 *pv = P(1, 1.0)

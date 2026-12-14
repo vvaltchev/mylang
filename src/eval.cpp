@@ -3080,8 +3080,9 @@ const TypeAnnot *ctype_from_src(CtSrc what, const EvalValue &src) noexcept
             return nullptr;
         part = ct->elem->elem.get();
     } else {
-        if (!is_dict)
-            return nullptr;
+        /* (keys and values ran first, and refuse any source but a
+         * dict) */
+        ML_CHECK(is_dict);  /* INT-COV-EXEMPT: the builtin refused it */
         const TypeAnnot *ct =
             src.get_ref<intrusive_ptr<DictObject>>()->ctype();
         if (!ct)

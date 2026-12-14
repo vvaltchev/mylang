@@ -5164,13 +5164,14 @@ void Inferencer::annotate_hints(Construct *n)
     if (ctag(n) == ConstructType::foreach_stmt) {
         auto *fe = static_cast<ForeachStmt *>(n);
         fe->var_fits.clear();
-        const StaticTypeRef ct = fe->container
-            ? static_type_resolve(type_of(fe->container.get())) : nullptr;
-        const size_t nvals = fe->ids
-            ? fe->ids->elems.size() - (fe->indexed ? 1 : 0) : 0;
-        if (ct && (is_dyn(ct)
-                   || (nvals >= 2 && ct->kind == StaticTypeKind::Array
-                       && is_dyn(static_type_resolve(ct->elem))))) {
+        /* (the parser gives every foreach its variables and container) */
+        const StaticTypeRef ct =
+            static_type_resolve(type_of(fe->container.get()));
+        const size_t nvals =
+            fe->ids->elems.size() - (fe->indexed ? 1 : 0);
+        if (is_dyn(ct)
+            || (nvals >= 2 && ct->kind == StaticTypeKind::Array
+                && is_dyn(static_type_resolve(ct->elem)))) {
             std::vector<std::shared_ptr<const FitSpec>> fits(
                 fe->ids->elems.size());
             bool any = false;
@@ -6005,7 +6006,8 @@ const TypeAnnot *Inferencer::ctype_dynamic(StaticTypeRef own, bool dict)
  */
 bool Inferencer::may_hold_none(Construct *e)
 {
-    if (!e || !nonnull_dyn(type_of(e)))
+    /* (every caller hands an expression: none_check tests its slot) */
+    if (!nonnull_dyn(type_of(e)))
         return false;
     const auto through_dyn = [&](const Construct *base) {
         return is_dyn(static_type_resolve(type_of(base)));
@@ -6013,10 +6015,10 @@ bool Inferencer::may_hold_none(Construct *e)
     switch (ctag(e)) {
     case ConstructType::subscript:
         return through_dyn(static_cast<Subscript *>(e)->what.get());
-    case ConstructType::member: {
-        auto *m = static_cast<MemberExpr *>(e);
-        return !m->optional && through_dyn(m->what.get());
-    }
+    case ConstructType::member:
+        /* (an optional member `d?.k` is typed nullable, so it never
+         * reaches here) */
+        return through_dyn(static_cast<MemberExpr *>(e)->what.get());
     case ConstructType::call: {
         auto *call = static_cast<CallExpr *>(e);
         auto *cid = node_cast<Identifier>(call->what.get());
@@ -6212,7 +6214,9 @@ void Inferencer::stamp_ctypes(Construct *n, StaticTypeRef dest)
                 const bool typed_place = dest && !ctype_dyn_place.count(call)
                     && static_type_resolve(dest)->kind
                            != StaticTypeKind::Dyn;
-                args->ct_src = si >= 0 && static_cast<size_t>(si) < ae.size()
+                /* (si -1 converts to no index; the builtin's arity was
+                 * checked before this) */
+                args->ct_src = static_cast<size_t>(si) < ae.size()
                     && !untyped && !typed_place
                     && static_type_resolve(type_of(ae[si].get()))->kind
                            == StaticTypeKind::Dyn;
