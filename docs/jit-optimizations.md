@@ -9523,6 +9523,26 @@ heap-use-after-free; release deleted -> LeakSanitizer; the has_slices
 guard deleted -> the detach spec fails in `-rt`; the readonly guard
 deleted -> a const array becomes writable, `-rt` fails.
 
+**⛔ AND THE INDEX'S TYPE WAS NEVER CHECKED - A SHIPPED WRONG ANSWER,
+FOUND 2026-12-14.** `StoreElemValue` is the UNIVERSAL store: a store
+through `dyn` lowers to it whatever its index is (the READ side lowers
+a non-int index to the generic `SubscriptV` instead, which is why its
+twin tier never had this hole). The tier read the index with
+`load_operand` - the PAYLOAD - so `none` and `0.0` were index 0 and
+`true` index 1, and `gv[k] = 5` stored where the tree-walker and the
+VM raise `TypeErrorEx` (RULE 1 and 2; `-nti` too, the default engine
+in every configuration). A `1.0` or a string escaped only because its
+payload, read as an index, failed the bounds guard. Every corpus store
+had an int index, so no net could see it; it was found by accident,
+probing what `map` builds over a `dyn`. Fixed by a tag compare before
+the scale (`storev_idx_not_int`, three instructions per store - Ir not
+measured). The index slot's memory is authoritative there:
+`pick_visit_op` marks it `bad`, so it is never pinned or type-elided in
+a run holding this op. Pinned by a `jit_storev_native` ledger case and
+`tests/functional/155_store_index_kind.my` (every sibling shape - two
+levels, compound, `++`, each flat storage, the loads - was already
+right, and is pinned beside it).
+
 ## #97 increment 4 - THE INLINE STRUCT-FIELD STORE TIER (StoreMemberV),
 ## 2026-08-26
 

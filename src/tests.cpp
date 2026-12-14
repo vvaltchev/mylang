@@ -57991,7 +57991,18 @@ static bool jit_storev_native()
             "for (var i = 0; i < 6; i++) {",
             "  try { rs[0] = src[0]; } catch (NotLValueEx) { m += 1; }",
             "}",
-            "assert(m == 6);" }))
+            "assert(m == 6);",
+            /* the index must hold an int: a store through a dyn index
+             * - none, 0.0, true - read as a raw payload was index 0 or
+             * 1 and stored where every other engine raised */
+            "var gi = [[1], \"s\"];",
+            "var dyn ks = runtime([none, 0.0, true]);",
+            "var t = 0;",
+            "for (var i = 0; i < 6; i++) {",
+            "  dyn? k = ks[i % 3];",
+            "  try { gi[k] = src[0]; } catch (TypeErrorEx) { t += 1; }",
+            "}",
+            "assert(t == 6 && gi[0][0] == 1 && gi[1] == \"s\");" }))
         return false;
     if (g_jit_op_run[static_cast<size_t>(OpCode::StoreElemValue)] <= hv0) {
         fprintf(stderr, "jit_storev_native: nothing DECLINED to the "
@@ -58017,6 +58028,7 @@ static bool jit_storev_native()
         JD_storev_base_slice, JD_storev_readonly, JD_storev_base_kind,
         JD_storev_has_slices, JD_storev_scale_wrap, JD_storev_bounds,
         JD_storev_val_ex, JD_storev_val_slice, JD_storev_ctype,
+        JD_storev_idx_not_int,
     };
     for (const int r : want) {
         if (g_jit_decline[r] > d0[r])

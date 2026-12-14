@@ -24868,6 +24868,21 @@ static bool emit_op(Emitter &e, const Chunk &ck, const Instr &in,
             decl_ne(JD_storev_val_slice);
             e.patch8(v_nsl, e.pos());
             e.patch8(v_triv, e.pos());
+            /* THE INDEX MUST HOLD AN INT. This op is the UNIVERSAL
+             * store, so its key may be any value - a store through a
+             * `dyn` lowers here whatever its index is - and the
+             * interpreter refuses every non-int one (TypeErrorEx). Read
+             * as a raw payload, a `none` and a 0.0 were index 0 and a
+             * `true` index 1, so the JIT stored where every other
+             * engine raised (RULE 1 and 2). The slot's memory is
+             * current: pick_visit_op marks the index `bad`, so it is
+             * never pinned or type-elided in a run holding this op. */
+            {
+                const SlotAddr idx = slot_addr(in.a_slot());
+                e.load(s2, idx.type);
+                e.cmp_reg_tag_via(s2, L.t_int, acc.r);
+                decl_ne(JD_storev_idx_not_int);
+            }
             /* THE INDEX (scale, wrap, bounds) - still no mutation */
             load_operand(e, acc.r, in.a_is_lit(), in.a_lit(), in.a_slot());
             e.imul_rr_imm8(acc.r, acc.r,
