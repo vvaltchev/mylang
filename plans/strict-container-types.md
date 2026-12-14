@@ -407,20 +407,28 @@ has no run-time type to check against). Such a value is caught where it
 next enters a typed place - a parameter's bind, a typed store - as
 before.
 
-The same gap in bulk (found 2026-12-14, OPEN - for the maintainer):
-`keys(d)` / `values(d)` of a dict reached through `dyn` are typed
-`array<dyn>`, though a key may be `none` (rule 6) and so may a value -
-`var dyn d = runtime({none: 1}); var k = keys(d);` makes an
-`array<dyn>` that holds a `none`, which then enters an `array<dyn>`
-parameter (choice 8 now takes a dynamic container's nullability from
-that type, so `var dyn k = keys(d)` is the same `array<dyn>`; the old
-choice 8 made it an `array<dyn?>`). Typing them `array<dyn?>` closes it,
-and costs every program that puts such a result into a non-null typed
-place: `array<int> v = values(dd)` (compiled, checked at run time) is
-then refused at compile time - a `dyn?` element does not fit an `int`
-one - and `var dyn k0 = keys(m)[0]` needs `var dyn?` (measured: three
-`-rt` rows and tests/functional/83). Not done: the choice is the
-maintainer's.
+The same gap in bulk - HOLE 1 - DONE 2026-12-14, the maintainer's
+one-bit design ("a flag per array, two per dict: opt or non-opt, not the
+whole type"): `keys(d)` / `values(d)` of a dict reached through `dyn`
+were typed `array<dyn>`, though a key may be `none` (rule 6) and so may
+a value - `var dyn d = runtime({none: 1}); var k = keys(d);` made an
+`array<dyn>` holding a `none`, which then entered an `array<dyn>`
+parameter. Typing them `array<dyn?>` (option A) cost every program that
+puts such a result into a non-null typed place, and leaving them
+(option B) left the container's OWN type false; the maintainer rejected
+both - `dyn` must not change an object's true type, so the run time
+must know it. Now keys / values / dict of a `dyn`, and filter of one,
+are `dyn` to the compiler (as clone, sort and filter already were) and
+take their type from the source at run time (`Construct::ct_src`,
+`ctype_from_src`, myv v49): DYNAMIC, nullable by the one bit of the
+source's type that says whether its part may hold none; filter keeps
+its source's whole type, a copy. The bit already existed - each
+container carries its type (Q2), whose `opt` on a component IS that
+flag - so no second copy was added that every type change would have to
+keep in sync. Measured: no corpus program changes its compile outcome
+(none wrote `var k = keys(d)` with `d` a `dyn`). Pinned by
+tests/functional/156 and the `hole 1:` `-rt` row; kvpairs needed nothing
+(its rows are never none, and are untyped).
 
 ### A bug found on the way (pre-existing, RULE 1 and RULE 2)
 

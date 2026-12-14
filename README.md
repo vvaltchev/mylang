@@ -1965,9 +1965,22 @@ slot = "now a string";           # ok, because it's dyn
     The unknown part
     takes its type where the container first enters a typed place
     (below). A COPY has its source's type, wherever it is
-    written: `clone()`, `reverse()`, `sort()` and `rev_sort()` give an
-    array of their argument's type, so `var dyn c = clone([1, none]);`
-    (an `array<int?>`) refuses a string. Its STORAGE
+    written: `clone()`, `reverse()`, `sort()`, `rev_sort()` and
+    `filter()` give a container of their argument's type, so
+    `var dyn c = clone([1, none]);` (an `array<int?>`) refuses a string.
+    A container BUILT from one the compiler sees only through `dyn`
+    takes its type from that source when it runs, never from a guess:
+    `keys(d)`, `values(d)` and `dict(pairs)` of a `dyn` are `dyn`
+    themselves (so `var k = keys(d);` is written `var dyn k`), and at
+    run time they are dynamic - their parts `dyn` - and nullable exactly
+    where the source's part is. `keys` of a dict whose keys may be
+    `none` (`{none: 1}` is a `dict<dyn?,int>`) is an `array<dyn?>`, which
+    takes a `none` and does not enter an `array<dyn>` parameter, while
+    `keys` of `{"a": 1}` is an `array<dyn>`; `dict` of pairs whose
+    elements may be `none` is a `dict<dyn?,dyn?>`. A source that carries
+    no type gives a container that carries none. At a typed place
+    (`array<int> v = values(d);`) the container is built for the place,
+    as any builder's is. Its STORAGE
     still holds only what it can (*Flat arrays*): a
     literal nested in a `dyn` element and an array sum are built from
     their own values, so `var dyn s = [1, 2] + [3];` is flat int
@@ -4075,11 +4088,13 @@ print(sum(none_yet, func(int x) => x * 0.5)); # 0.000000
 
 #### `keys(dictionary)`
 Return an array containing all the keys of the given dictionary, in its
-(insertion) order.
+(insertion) order. Of a dictionary reached through `dyn` the result is a
+`dyn`, which carries its source's nullability (*A container keeps its
+type*).
 
 #### `values(dictionary)`
 Return an array containing all the values of the given dictionary, in its
-(insertion) order.
+(insertion) order. Of a dictionary reached through `dyn`, as `keys`.
 
 #### `kvpairs(dictionary)`
 Return the contents of the given dictionary, in the form of an array of
@@ -4096,7 +4111,9 @@ stores (`dict(0)` used with string keys is a `dict<str, int>`). `dict(pairs)` is
 typed by its pairs: an array of `[k, v]` arrays of one element type `T` makes a
 `dict<T, T>`, mixed pairs a `dict<dyn, dyn>` - and constant pairs the exact
 type of the dict they make (`dict([[1, "b"]])` is a `dict<int, str>`, see
-*Const builtins*):
+*Const builtins*). With an argument reached through `dyn` - pairs or a
+default, which only the run time knows - the result is a `dyn` (*A container
+keeps its type*):
 
 ```C#
 var counts = dict(0);

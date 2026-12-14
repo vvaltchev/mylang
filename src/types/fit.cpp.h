@@ -133,6 +133,32 @@ const TypeAnnot *annot_dyn_array()
     return a;
 }
 
+/* hole 1: the dict twins, for `dict(pairs)` of pairs seen through `dyn`
+ * (ctype_from_src) - nullable or not by the pairs' element type */
+static const TypeAnnot *annot_dict_of(bool nullable)
+{
+    const TypeAnnot *d = annot_intern_key(AnnotKey{
+        DeclType::dyn, nullable, nullptr, nullptr, nullptr, nullptr});
+    return annot_intern_key(AnnotKey{DeclType::dict, false, nullptr,
+                                     nullptr, d, d});
+}
+
+const TypeAnnot *annot_dyn_dict()
+{
+    static const TypeAnnot *a = nullptr;
+    if (!a)
+        a = annot_dict_of(true);
+    return a;
+}
+
+const TypeAnnot *annot_dict_of_dyn()
+{
+    static const TypeAnnot *a = nullptr;
+    if (!a)
+        a = annot_dict_of(false);
+    return a;
+}
+
 const TypeAnnot *annot_array_of_dyn()
 {
     static const TypeAnnot *a = nullptr;

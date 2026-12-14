@@ -2795,11 +2795,36 @@ static const std::vector<test> tests =
         "assert(m == 1);",
         "var dyn dz = dict(0); assert(put(dz, \"k\", h[0]) == 1);",
         "var dyn dv = values({1: none}); assert(put(dv, 0, h[0]) == 0);",
-        /* filter() over a dyn: its own type is unknown, so it refuses
-         * nothing */
+        /* filter() over a dyn keeps its source's own type (hole 1) */
         "var dyn z = runtime([1, 2]);",
         "var dyn f = filter(func(opt q) => true, z);",
-        "assert(put(f, 0, h[0]) == 0 && put(f, 1, \"s\") == 0);" } },
+        "assert(put(f, 0, h[0]) == 1 && put(f, 1, \"s\") == 1);" } },
+    /* hole 1: keys / values / dict of a source seen through `dyn` are
+     * `dyn`, and take their type from that source at run time - dynamic,
+     * nullable exactly where the source's part is */
+    { "hole 1: a builder over a dyn source carries its source's nullability",
+      { "var dyn h = runtime([none, 7]);",
+        "func put(dyn c, opt dyn k, opt dyn v) {",
+        "    try { c[k] = v; } catch (TypeErrorEx) { return 1; }",
+        "    return 0; }",
+        "func plain(array<dyn> a) => len(a);",
+        "func enters(dyn c) {",
+        "    try { plain(c); } catch (TypeErrorEx) { return 0; }",
+        "    return 1; }",
+        "var dyn nk = runtime({none: 1}); var dyn ok = runtime({\"a\": 1});",
+        "assert(typestr(keys(ok)) == \"dyn\");",
+        "assert(enters(keys(nk)) == 0 && enters(keys(ok)) == 1);",
+        "var dyn k1 = keys(ok); var dyn k2 = keys(nk);",
+        "assert(put(k1, 0, h[0]) == 1 && put(k2, 0, h[0]) == 0);",
+        "assert(put(k1, 0, 5) == 0);",          /* dynamic: any value */
+        "var dyn nv = runtime({\"a\": none});",
+        "assert(enters(values(nv)) == 0 && enters(values(ok)) == 1);",
+        "var dyn p = runtime([[\"a\", 1]]);",
+        "var dyn pn = runtime([[none, 1]]);",
+        "var dyn d1 = dict(p); var dyn d2 = dict(pn);",
+        "assert(put(d1, \"z\", h[0]) == 1 && put(d2, \"z\", h[0]) == 0);",
+        "var dyn fd = filter(func(dyn k, dyn v) => true, ok);",
+        "assert(put(fd, \"b\", \"s\") == 1);" } },
     /* choice 6: array(n) of an element type with no zero value */
     { "choice 6: array(n) of a struct whose field type is not known yet",
       { "struct A { B b; }", "struct B { int x; }",
@@ -38343,7 +38368,9 @@ static bool myv_ctype_refused()
         "var c = [1, 2];",
         "var d = {\"k\": 1};",
         "var e = [1] + [runtime(2)];",
-        "print(a, b, c, d, e);" };
+        "var f = filter(func(x) => x > 1, a);",
+        "var g = map(func(x) => x + 1, a);",
+        "print(a, b, c, d, e, f, g);" };
     std::string src;
     for (const char *l : lines_arr) { src += l; src += '\n'; }
     const ExecEngine saved = g_exec_engine;
@@ -38378,9 +38405,13 @@ static bool myv_ctype_refused()
 
         /* the five places, each found so the test cannot pass vacuously */
         Instr *stamp = nullptr;
-        for (Instr &in : ck.code)
+        Instr *mf_filter = nullptr, *mf_map = nullptr;
+        for (Instr &in : ck.code) {
             if (in.op == OpCode::StampTypeV)
                 stamp = &in;
+            if (in.op == OpCode::MapFilterV)
+                ((in.target2 & 1) ? mf_filter : mf_map) = &in;
+        }
         Chunk::BuiltinCall *bcall = nullptr;
         for (auto &bc : ck.builtin_calls)
             if (bc.ctype)
@@ -38394,7 +38425,8 @@ static bool myv_ctype_refused()
                     && lo.value.get<intrusive_ptr<DictObject>>()->ctype())
                 ldict = &lo.value;
         }
-        if (ck.ctypes.empty() || !bcall || !larr || !ldict || !stamp) {
+        if (ck.ctypes.empty() || !bcall || !larr || !ldict || !stamp
+                || !mf_filter || !mf_map || (mf_filter->target2 >> 4) == 0) {
             fprintf(stderr, "myv_ctype_refused: a place holds no type "
                     "(pool %zu, builtin %d, array %d, dict %d, stamp %d)\n",
                     ck.ctypes.size(), bcall != nullptr, larr != nullptr,
@@ -38444,6 +38476,10 @@ static bool myv_ctype_refused()
         bcall->ctype = bad_int;
         ok = refused("builtin call: an int") && ok;
         bcall->ctype = bc0;
+        /* hole 1 (v49): a call typed by its source carries no type */
+        bcall->ct_src = true;
+        ok = refused("builtin call: a type and its source's") && ok;
+        bcall->ct_src = false;
 
         SharedArrayObj &arr =
             const_cast<SharedArrayObj &>(larr->get_ref<SharedArrayObj>());
@@ -38462,6 +38498,16 @@ static bool myv_ctype_refused()
         stamp->target2 = static_cast<int>(ck.ctypes.size()) + 5;
         ok = refused("StampTypeV: past the pool") && ok;
         stamp->target2 = st0;
+
+        /* hole 1 (v49): MapFilterV's bit 3 - a filter's source type -
+         * never beside a stamped type, never on a map */
+        const int ff0 = mf_filter->target2, fm0 = mf_map->target2;
+        mf_filter->target2 = ff0 | 8;
+        ok = refused("MapFilterV: a type and its source's") && ok;
+        mf_filter->target2 = ff0;
+        mf_map->target2 = (fm0 & 7) | 8;
+        ok = refused("MapFilterV: a map typed by its source") && ok;
+        mf_map->target2 = fm0;
 
         DictObject &dict = *ldict->get<intrusive_ptr<DictObject>>();
         const TypeAnnot *dc0 = dict.ctype();

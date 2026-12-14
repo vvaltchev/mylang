@@ -2441,6 +2441,7 @@ EvalValue dispatch_call_value(EvalContext *ctx, const EvalValue &callable,
                 al.arr_hint = ael->arr_hint;
                 al.ctype = ael->ctype;
                 al.ct_store = ael->ct_store;
+                al.ct_src = ael->ct_src;
                 return dispatch_builtin_values(ctx, b, &al, argv, n);
             }
             /* question 5: a builtin the PARSER calls with a function in its
@@ -3056,6 +3057,42 @@ void stamp_ctype(const EvalValue &v, const TypeAnnot *t) noexcept
 void stamp_ctype_top(const EvalValue &v, const TypeAnnot *t) noexcept
 {
     stamp_ctype_rec(v, t, 0);
+}
+
+const TypeAnnot *ctype_from_src(CtSrc what, const EvalValue &src) noexcept
+{
+    const bool is_dict = src.is<intrusive_ptr<DictObject>>();
+    const bool is_arr = src.is<SharedArrayObj>();
+    if (what == CtSrc::filter) {
+        if (is_arr)
+            return src.get_ref<SharedArrayObj>().ctype();
+        return is_dict ? src.get_ref<intrusive_ptr<DictObject>>()->ctype()
+                       : nullptr;
+    }
+    /* the source's part: a dict's key or value, a pairs array's
+     * element's element (each pair is an array of key and value) */
+    const TypeAnnot *part = nullptr;
+    if (what == CtSrc::dict) {
+        if (!is_arr)            /* (dict(v) of no array: a default dict) */
+            return nullptr;
+        const TypeAnnot *ct = src.get_ref<SharedArrayObj>().ctype();
+        if (!ct || !ct->elem || ct->elem->kind != DeclType::arr)
+            return nullptr;
+        part = ct->elem->elem.get();
+    } else {
+        if (!is_dict)
+            return nullptr;
+        const TypeAnnot *ct =
+            src.get_ref<intrusive_ptr<DictObject>>()->ctype();
+        if (!ct)
+            return nullptr;
+        part = what == CtSrc::keys ? ct->key.get() : ct->val.get();
+    }
+    if (!part || annot_unfilled(part))
+        return nullptr;
+    if (what == CtSrc::dict)
+        return part->opt ? annot_dyn_dict() : annot_dict_of_dyn();
+    return part->opt ? annot_dyn_array() : annot_array_of_dyn();
 }
 
 /* the type an array or a dict carries (ctype_restamp's argument is one) */

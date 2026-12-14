@@ -28380,7 +28380,7 @@ static bool emit_op(Emitter &e, const Chunk &ck, const Instr &in,
         e.patch8(j_ok_mf, e.pos());
         /* Q2: the result's type (Chunk::ctypes), in a call of its own */
         if (const TypeAnnot *mct =
-                ck.ctype_ref(static_cast<unsigned>(in.target2) >> 3)) {
+                ck.ctype_ref(static_cast<unsigned>(in.target2) >> 4)) {
             emit_call_prologue(e);
             e.mov_imm(RDI, static_cast<uint64_t>(
                               static_cast<int_type>(in.target)));

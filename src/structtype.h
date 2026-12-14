@@ -88,6 +88,11 @@ const TypeAnnot *annot_nonopt(const TypeAnnot *a);
  * hold none, or whose own type is unknown - an array builder over a
  * `dyn`; a dict-making node's own type is always a dict) */
 const TypeAnnot *annot_dyn_array();
+/* the interned dict<dyn?, dyn?> and dict<dyn, dyn>: the DYNAMIC dicts
+ * `dict(pairs)` of pairs seen through `dyn` takes, by whether the pairs'
+ * elements may be none (hole 1, ctype_from_src) */
+const TypeAnnot *annot_dyn_dict();
+const TypeAnnot *annot_dict_of_dyn();
 /* the interned array<dyn>: the fixed type whose elements are variants
  * that are never none (rule 2) */
 const TypeAnnot *annot_array_of_dyn();

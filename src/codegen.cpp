@@ -1299,6 +1299,7 @@ struct Codegen {
         bc.arr_hint = dc->args->arr_hint;
         bc.ctype = dc->args->ctype;
         bc.ct_store = dc->args->ct_store;
+        bc.ct_src = dc->args->ct_src;
         bc.args.reserve(dc->args->elems.size());
         for (const auto &el : dc->args->elems)
             bc.args.push_back(ArgLoc{el->start, el->end});
@@ -4911,10 +4912,13 @@ struct Codegen {
         in.base_node_idx = add_ast_node(dc->args.get());
         in.target = dst;
         /* bit 0 = is_filter; bits 1-2 = the flat result kind (#97 CB3,
-         * map_filter_flat_hint) */
+         * map_filter_flat_hint); bit 3 = a filter of a source seen
+         * through `dyn` takes its type (hole 1); bits 4+ the result's
+         * type */
         in.target2 = (dc->map_filter_kind == 2 ? 1 : 0)
                    | (map_filter_flat_hint(dc->args->arr_hint) << 1)
-                   | static_cast<int>(ctype_pool_ref(dc->args->ctype) << 3);
+                   | (dc->args->ct_src ? 8 : 0)
+                   | static_cast<int>(ctype_pool_ref(dc->args->ctype) << 4);
         in.set_a(slot_op(t0));
         in.set_b(slot_op(t1));
         ops.push_back(in);
@@ -13316,7 +13320,12 @@ void ChunkVerifier::verify_one(const Instr &in)
     case OpCode::MapFilterV:
         reg(in.target);
         ab_regs(in);
-        ctype(static_cast<unsigned>(in.target2) >> 3);
+        ctype(static_cast<unsigned>(in.target2) >> 4);
+        /* hole 1: only a filter takes its source's type, and then no
+         * stamped one (the inferencer clears it) */
+        if ((in.target2 & 8)
+                && (!(in.target2 & 1) || (in.target2 >> 4) != 0))
+            reject("ctype");
         break;
 
     /* --- value construction ------------------------------------------- */

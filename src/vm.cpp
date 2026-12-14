@@ -1236,6 +1236,7 @@ vm_call_builtin_lv_rest(EvalContext &ctx, const Chunk::BuiltinCall &bc,
     al.arr_hint = bc.arr_hint;
     al.ctype = bc.ctype;
     al.ct_store = bc.ct_store;
+    al.ct_src = bc.ct_src;
     if (n_rest <= 8) {
         SmallArgs<8> stackbuf;                        /* #97 B1 */
         for (int_type i = 0; i < n_rest; i++)
@@ -6982,6 +6983,7 @@ extern "C" int jit_call_builtin(int_type dst, int_type base, int_type n,
     al.arr_hint = bc->arr_hint;
     al.ctype = bc->ctype;
     al.ct_store = bc->ct_store;
+    al.ct_src = bc->ct_src;
     try {
         EvalValue r;
         if (n <= 8) {
@@ -7272,11 +7274,18 @@ extern "C" int jit_map_filter(int_type fn_slot, int_type cont_slot,
     const Loc cs(packed_hi(site), packed_lo(site));
     const Loc ce(packed_hi(cend), packed_lo(cend));
     try {
+        /* hole 1: a filter of a source seen through `dyn` keeps that
+         * source's type (MapFilterV's bit 3, read before the store) */
+        const TypeAnnot *src_ct = (is_map & 8)
+            ? ctype_from_src(CtSrc::filter, ctx->frame->at(cont_slot).get())
+            : nullptr;
         ctx->frame->at(dst).put(
             vm_map_filter(ctx, ctx->frame->at(fn_slot).get(),
                           ctx->frame->at(cont_slot).get(),
                           (is_map & 1) != 0, cs, ce, cs,
                           static_cast<int>((is_map >> 1) & 3)));
+        if (is_map & 8)
+            stamp_ctype(ctx->frame->at(dst).get(), src_ct);
     } catch (RuntimeException &e) {
         g_vm_jit_exc.reset(e.clone());
         return 1;
@@ -7371,6 +7380,7 @@ extern "C" int jit_call_builtin_lv(int_type kind, int_type arg0_slot,
             al.arr_hint = bc->arr_hint;
             al.ctype = bc->ctype;
             al.ct_store = bc->ct_store;
+            al.ct_src = bc->ct_src;
             res = bc->builtin.func_lv(ctx, &al, target, nullptr, 0);
         }
         ctx->frame->at(dst_slot).put(std::move(res));
@@ -7488,6 +7498,7 @@ extern "C" int jit_call_builtin_lv_elem(int_type kind, int_type base_slot,
         al.arr_hint = bc->arr_hint;
         al.ctype = bc->ctype;
         al.ct_store = bc->ct_store;
+        al.ct_src = bc->ct_src;
         ctx->frame->at(dst_slot).put(
             bc->builtin.func_lv(ctx, &al, elem,
                                 n_rest ? restbuf.data() : nullptr,
@@ -7546,6 +7557,7 @@ extern "C" int jit_call_builtin_lv_member(int_type kind, int_type base_slot,
         al.arr_hint = bc->arr_hint;
         al.ctype = bc->ctype;
         al.ct_store = bc->ct_store;
+        al.ct_src = bc->ct_src;
         ctx->frame->at(dst_slot).put(
             bc->builtin.func_lv(ctx, &al, field,
                                 n_rest ? restbuf.data() : nullptr,
@@ -14110,14 +14122,22 @@ vm_dispatch(const Chunk &chunk0, EvalContext &ctx, VmActivation &act,
             Loc s, en;
             chunk->loc_at(pc, s, en);
             try {
+                /* hole 1: a filter of a source seen through `dyn` keeps
+                 * that source's type (read before the result's store,
+                 * which may overwrite the container's slot) */
+                const TypeAnnot *src_ct = (in->target2 & 8)
+                    ? ctype_from_src(CtSrc::filter,
+                                     ctx.frame->at(in->b_slot()).get())
+                    : nullptr;
                 ctx.frame->at(in->target).put(
                     vm_map_filter(&ctx, ctx.frame->at(in->a_slot()).get(),
                                   ctx.frame->at(in->b_slot()).get(),
                                   (in->target2 & 1) != 0, s, en, s,
                                   static_cast<int>((in->target2 >> 1) & 3)));
                 stamp_ctype(ctx.frame->at(in->target).get(),     /* Q2 */
-                            chunk->ctype_ref(
-                                static_cast<unsigned>(in->target2) >> 3));
+                            (in->target2 & 8) ? src_ct
+                            : chunk->ctype_ref(
+                                static_cast<unsigned>(in->target2) >> 4));
             } catch (Exception &e) { /* INT-COV-EXEMPT: its type test */
                 /* a loc-less escape is a callback's BIND refusing an
                  * element: the argument list's caret (base_locs), the

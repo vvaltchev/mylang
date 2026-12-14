@@ -418,6 +418,8 @@ void dump_chunk_pools(const Chunk &ch, std::ostringstream &s)
                 s << "  a0 chain of " << bc.steps.size();
             if (bc.ct_store)            /* Q2: checked against the type */
                 s << "  checked";
+            if (bc.ct_src)              /* hole 1 */
+                s << "  type from its source";
             s << "\n";
         }
     }
@@ -2326,8 +2328,10 @@ std::string disassemble(const Chunk &chunk, const std::string &title,
                     << ((((in.target2 >> 1) & 3) == 1) ? "int"
                         : (((in.target2 >> 1) & 3) == 2) ? "float" : "bool");
             if (const TypeAnnot *t = chunk.ctype_ref(
-                    static_cast<unsigned>(in.target2) >> 3))
+                    static_cast<unsigned>(in.target2) >> 4))
                 row << "  ; " << annot_text(t);
+            if (in.target2 & 8)             /* hole 1 */
+                row << "  ; type from its source";
             break;
         case OpCode::ReturnV:
             row << "return.v     " << RI(in.a(), false);

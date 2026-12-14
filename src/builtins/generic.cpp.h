@@ -713,7 +713,12 @@ EvalValue builtin_filter(EvalContext *ctx, ExprList *exprList)
         throw TypeErrorEx("Expected function", arg0->start, arg0->end);
 
     const EvalValue val1 = RValue(arg1->eval(ctx));
-    return vm_map_filter(ctx, val0, val1, /*is_filter=*/true,
-                         arg1->start, arg1->end, arg1->start,
-                         map_filter_flat_hint(exprList->arr_hint));
+    EvalValue r = vm_map_filter(ctx, val0, val1, /*is_filter=*/true,
+                                arg1->start, arg1->end, arg1->start,
+                                map_filter_flat_hint(exprList->arr_hint));
+    /* hole 1: a source seen through `dyn` gives the result its type
+     * (ctyped_tw's stamp, null then, changes nothing) */
+    if (exprList->ct_src)
+        stamp_ctype(r, ctype_from_src(CtSrc::filter, val1));
+    return r;
 }

@@ -23,7 +23,13 @@ struct VmProgram;
  * pair cannot drift; ANY format change must bump MYV_FORMAT_VERSION in the
  * same commit.
  */
-constexpr unsigned MYV_FORMAT_VERSION = 48;   /* v48: a ctype may hold
+constexpr unsigned MYV_FORMAT_VERSION = 49;   /* v49: a BuiltinCall's
+                                                 `ct_src` and MapFilterV's
+                                                 target2 bit 3 (hole 1: a
+                                                 builder over a source
+                                                 seen through `dyn` takes
+                                                 its type from it);
+                                                 v48: a ctype may hold
                                                  an UNFILLED (`none`)
                                                  component (#80);
                                                  v47: InstanceSelectV

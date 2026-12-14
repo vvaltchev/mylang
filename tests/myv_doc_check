@@ -187,6 +187,7 @@ def chunk(r):
     for _ in range(r.u32()):                      # 9.15 builtin_calls
         r.uid(); r.loc(); r.loc(); r.u8(); ctype(r)   # v43: ctype
         r.boolv()                                 # v43: ct_store
+        r.boolv()                                 # v49: ct_src
         r.arglocs(); r.uid()
         steps()                                   # v32
     for _ in range(r.u32()):                      # 9.16 call_sites

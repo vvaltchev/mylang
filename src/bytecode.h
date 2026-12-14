@@ -605,8 +605,10 @@ enum class OpCode : unsigned char {
      * MapFilterV: `target` = dst; `a` = the (already CheckFuncV'd) function
      * slot; `b` = the container slot; `target2` bit 0 = is_filter (0 = map,
      * 1 = filter), bits 1-2 = the flat RESULT kind (map_filter_flat_hint:
-     * 0 general, 1 int, 2 float, 3 bool - #97 CB3, myv v23), bits 3+ the
-     * result's type (Q2: a ref into Chunk::ctypes, 0 = untyped). Calls the
+     * 0 general, 1 int, 2 float, 3 bool - #97 CB3, myv v23), bit 3 the
+     * filter takes its SOURCE's type (hole 1, Construct::ct_src - a
+     * container seen through `dyn`; myv v49), bits 4+ the result's type
+     * (Q2: a ref into Chunk::ctypes, 0 = untyped). Calls the
      * shared vm_map_filter (generic.cpp.h) - map builds a
      * fresh array, filter keeps truthy elements (array->array, dict->dict).
      * `node` = arg1 (the unsupported-container caret).
@@ -2958,6 +2960,7 @@ struct Chunk {
         ArrHint arr_hint;             /* the array-repr hint (range/array/…) */
         const TypeAnnot *ctype = nullptr;   /* Q2: Construct::ctype */
         bool ct_store = false;        /* Q2: Construct::ct_store */
+        bool ct_src = false;          /* hole 1: Construct::ct_src */
         std::vector<ArgLoc> args;     /* per-arg carets, [0, n) */
         const UniqueId *member = nullptr;  /* CallBuiltinLVMember: arg0's field
                                             * name `append(s.f, x)` (else null) */
@@ -2984,6 +2987,7 @@ struct Chunk {
         al.arr_hint = bc.arr_hint;
         al.ctype = bc.ctype;
         al.ct_store = bc.ct_store;
+        al.ct_src = bc.ct_src;
         return al;
     }
 

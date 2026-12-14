@@ -1,0 +1,107 @@
+# Hole 1 (plans/strict-container-types.md; README, "A container built
+# from one seen through `dyn`"): keys, values and dict of a source the
+# compiler sees only through `dyn` are `dyn` themselves, as clone, sort
+# and filter of one already were - and at run time the result takes its
+# type from that source instead of a guess. keys / values / dict(pairs)
+# are DYNAMIC (their parts `dyn`), nullable exactly where the source's
+# part is; filter keeps its source's own type. The guess was array<dyn>,
+# which claimed keys that are never none: keys of a dict holding a none
+# key entered an array<dyn> parameter. Each check runs in a loop, so the
+# JIT runs it too.
+
+# (with -nti no container is given a type, so the type-driven refusals
+# are asserted on a typed run only)
+var typed = typestr(runtime(0)) == "dyn";
+var bad = 0;
+func want(str what, opt dyn got, opt dyn exp) {
+    if (got != exp) {
+        print("FAIL " + what + ": got " + str(got) + ", expected "
+              + str(exp));
+        bad++;
+    }
+}
+
+func plain(array<dyn> a) => len(a);
+func dplain(dict<dyn, dyn> d) => len(d);
+# whether `c` enters an array<dyn> / a dict<dyn, dyn> parameter
+func enters(dyn c) {
+    try { plain(c); return true; } catch (TypeErrorEx) { return false; }
+}
+func denters(dyn c) {
+    try { dplain(c); return true; } catch (TypeErrorEx) { return false; }
+}
+# whether a store of `v` into `c` at `k` is refused
+func refused(dyn c, opt dyn k, opt dyn v) {
+    try { c[k] = v; return false; } catch (TypeErrorEx) { return true; }
+}
+
+var dyn none_key = runtime({none: 1, "a": 2});
+var dyn none_val = runtime({"a": none, "b": 2});
+var dyn clean = runtime({"a": 1, "b": 2});
+
+for (var i = 0; i < 3; i++) {
+    # the static type: a `dyn`, whatever the source holds
+    if (typed) {
+        want("keys is dyn", typestr(keys(clean)), "dyn");
+        want("values is dyn", typestr(values(clean)), "dyn");
+        want("dict is dyn", typestr(dict(runtime([["a", 1]]))), "dyn");
+    }
+
+    # keys: nullable exactly where the source's key is
+    want("nullable keys stay out of array<dyn>", enters(keys(none_key)),
+         false);
+    want("non-null keys enter array<dyn>", enters(keys(clean)), true);
+    var dyn k1 = keys(clean);
+    want("non-null keys refuse a none", refused(k1, 0, none), typed);
+    var dyn k2 = keys(none_key);
+    want("nullable keys take a none", refused(k2, 0, none), false);
+    # ... and are dynamic: any non-none value fits
+    want("keys are dynamic", refused(k1, 0, 5), false);
+
+    # values: by the source's value
+    want("nullable values stay out of array<dyn>",
+         enters(values(none_val)), false);
+    want("non-null values enter array<dyn>", enters(values(clean)), true);
+    var dyn v1 = values(clean);
+    want("non-null values refuse a none", refused(v1, 0, none), typed);
+    var dyn v2 = values(none_val);
+    want("nullable values take a none", refused(v2, 0, none), false);
+
+    # dict(pairs): by the pairs' element
+    var dyn p1 = runtime([["a", 1], ["b", 2]]);
+    var dyn p2 = runtime([[none, 1], ["b", none]]);
+    var dyn d1 = dict(p1);
+    var dyn d2 = dict(p2);
+    want("dict of non-null pairs refuses a none value",
+         refused(d1, "z", none), typed);
+    want("dict of non-null pairs refuses a none key",
+         refused(d1, none, 1), typed);
+    want("dict of nullable pairs takes a none",
+         refused(d2, "z", none), false);
+    want("dict of non-null pairs enters dict<dyn, dyn>",
+         denters(dict(p1)), true);
+    want("dict of nullable pairs stays out", denters(dict(p2)), false);
+
+    # filter: its source's own type
+    var dyn ints = runtime([1, 2, 3]);
+    var dyn f1 = filter(func(dyn x) => x > 1, ints);
+    want("filter keeps array<int>", refused(f1, 0, "s"), typed);
+    var dyn opts = runtime([1, none, 3]);
+    var dyn f2 = filter(func(opt dyn x) => true, opts);
+    want("filter keeps array<int?>", refused(f2, 0, none), false);
+    var dyn f3 = filter(func(dyn k, dyn v) => v > 1, clean);
+    want("filter keeps dict<str, int>", refused(f3, "c", "s"), typed);
+}
+
+# a declared place still decides: the container is built for it
+array<int> vi = values(clean);
+want("values built for array<int>", vi[1] + vi[0], 3);
+if (typed) {
+    try {
+        array<int> vs = values(runtime({"a": "x"}));
+        want("values of str into array<int>", len(vs), -1);
+    } catch (TypeErrorEx) { }
+}
+
+assert(bad == 0);
+print("ok");

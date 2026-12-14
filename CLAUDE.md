@@ -4767,11 +4767,22 @@ decisions behind it: `plans/archived/type-inference.md`,
   that is no container refuses nothing). `ctype_made` is the one test
   for "made at a `dyn` place" (the node set_array_repr_hint marked, or
   a `dyn` destination) - every creation node's stamp goes through it.
-  The fully nullable `array<dyn?>` is `annot_dyn_array` (no dict twin:
-  a dict-making node's own type is always a dict, so only an array
-  builder over a `dyn` has no own type to keep), the fixed `array<dyn>` is
-  `annot_array_of_dyn`; the inline tier takes both array pointers, the
-  second for a value that is not none. `fit_annot_of` keeps a `dyn?`
+  The fully nullable `array<dyn?>` is `annot_dyn_array`, the fixed
+  `array<dyn>` is `annot_array_of_dyn` (`annot_dyn_dict` /
+  `annot_dict_of_dyn` their dict twins); the inline tier takes both array
+  pointers, the second for a value that is not none. **Hole 1 (the
+  maintainer's one-bit design, 2026-12-14): a container BUILT from a
+  source seen only through `dyn` - keys, values, dict of a `dyn`, filter
+  of one - is `dyn` to the compiler and takes its type from that source
+  at run time** (`Construct::ct_src` -> `ArgLocs` / `BuiltinCall::ct_src`
+  / MapFilterV's target2 bit 3, myv v49; `ctype_from_src`, eval.cpp):
+  dynamic, nullable by the ONE bit of the source's type that says whether
+  its part may hold none (filter: the source's whole type, a copy). A
+  compile-time guess there claimed what the source does not promise -
+  keys of a dict<dyn?, int> stamped array<dyn> entered an array<dyn>
+  parameter holding a none. Such a call carries no stamped type (the
+  loader and verifier refuse both); a typed place still decides, and a
+  call only `dyn` reaches stays untyped. `fit_annot_of` keeps a `dyn?`
   component's `opt` (it dropped it while a `dyn` checked nothing, so
   `["a", none] + [runtime(5)]`, statically an `array<dyn?>`, was
   stamped `array<dyn>` and refused a store the compiler allowed). A `dyn`

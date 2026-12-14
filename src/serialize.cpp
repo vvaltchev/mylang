@@ -1741,6 +1741,7 @@ void write_chunk(Writer &w, const Chunk &c)
         w.u8v(static_cast<uint8_t>(bc.arr_hint));
         write_ctype(w, bc.ctype);            /* v43 */
         w.boolv(bc.ct_store);                /* v43: Q2 increment 2 */
+        w.boolv(bc.ct_src);                  /* v49: hole 1 */
         write_arglocs(w, bc.args);
         w.uidv(bc.member);
         wsteps(bc.steps);                /* v32 */
@@ -2135,6 +2136,10 @@ void read_chunk(Reader &r, Chunk &c)
                               "corrupt .myv (array hint)");
         bc.ctype = read_ctype_any(r);        /* v43 */
         bc.ct_store = r.boolv();             /* v43: Q2 increment 2 */
+        bc.ct_src = r.boolv();               /* v49: hole 1 */
+        if (bc.ct_src && bc.ctype)
+            bad_image("corrupt .myv (ctype): a builtin call typed by "
+                      "its source carries a type too");
         bc.args = read_arglocs(r);
         bc.member = r.uidv();
         bc.steps = rsteps();

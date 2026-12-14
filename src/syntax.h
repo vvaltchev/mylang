@@ -309,6 +309,18 @@ public:
     bool ct_store = false;
 
     /*
+     * Hole 1 (plans/strict-container-types.md): a container-building
+     * builtin whose SOURCE the compiler saw only through `dyn` - keys,
+     * values or dict of a `dyn`, filter of one - takes its type from that
+     * source at run time instead of a compile-time guess (ctype_from_src,
+     * eval.h): a dynamic container, nullable exactly where its source's
+     * part is (filter: the source's own type). Set by the inferencer on
+     * the call's args ExprList (ctype is then null); read through
+     * ArgLocs::ct_src. Copied by copy_base_fields.
+     */
+    bool ct_src = false;
+
+    /*
      * Set on nodes spliced in by function inlining: the "inlined-at" chain used
      * to rebuild virtual backtrace frames for the (physically absent) inlined
      * call. Null for the vast majority of nodes; consulted only on the error
@@ -386,6 +398,7 @@ public:
         d.arr_hint_struct = arr_hint_struct;
         d.ctype = ctype;
         d.ct_store = ct_store;
+        d.ct_src = ct_src;
         d.defer_fold = defer_fold;
         d.late_fold_witness = late_fold_witness;
         d.never_none = never_none;

@@ -2,8 +2,22 @@
 THE .myv STORED-BYTECODE FORMAT
 ================================================================================
 
-Format version 48.  This document describes the on-disk image exhaustively:
+Format version 49.  This document describes the on-disk image exhaustively:
 every record, in order, with its exact byte encoding.
+
+(v49: a BuiltinCall (9.15) gains a bool `ct_src` after `ct_store`, and
+MapFilterV's `target2` gains a meaning bit, so its ctype REF moves up one
+bit (9.11b).  Both say the same thing (hole 1, plans/strict-container-
+types.md): the call builds a container from a SOURCE the compiler saw
+only through `dyn` - keys, values or dict of a `dyn`, a filter of one -
+and gives the result its type from that source at run time instead of a
+compile-time one.  keys / values / dict(pairs) take a DYNAMIC type
+(array<dyn> or array<dyn?>, dict<dyn, dyn> or dict<dyn?, dyn?>) by
+whether the source's key, value or pair element may be none; filter takes
+its source's own type; a source with no type, or whose part nothing
+filled, gives none.  Such a call carries no stamped type: the loader
+refuses a BuiltinCall with both, the verifier a MapFilterV with both or
+with the bit on a map.)
 
 (v48 changes no encoding: a container's own type (2.3) may now carry a
 component of kind `none` - a part of its static type nothing filled (#80:
@@ -1112,9 +1126,11 @@ interned twin and whether it is a built-in exception's are DERIVED
 Each a `ctype` (2.3), present (never 0xFF).  An op names one by a REF -
 0 for none, else the index + 1: MakeArrayV in target2's bits 8 and up
 (its low 8 bits are the ArrHint), MakeDictV in the whole of target2,
-MapFilterV in target2's bits 3 and up, StampTypeV in the whole of target2
-(never 0 there).  The verifier refuses a ref past the pool, and a
-StampTypeV with none ("corrupt .myv (ctype at pc N)").
+MapFilterV in target2's bits 4 and up (bits 3 and up before v49; bit 3 is
+now "a filter takes its source's type", see the v49 note), StampTypeV in
+the whole of target2 (never 0 there).  The verifier refuses a ref past the
+pool, a StampTypeV with none ("corrupt .myv (ctype at pc N)"), and a
+MapFilterV with bit 3 on a map or beside a ref.
 
 9.11c cast_types - the casts' types (v45)
 
@@ -1157,6 +1173,10 @@ index past the pool.
                             whose type was not known here (append / push /
                             insert through `dyn`): checked against the
                             container's own type
+    bool     ct_src         v49 - the container the call builds takes its
+                            type from its first argument, seen through
+                            `dyn` (keys / values / dict): see the v49 note.
+                            The loader refuses it set with a ctype present
     arglocs  args           per-argument carets
     uid      member         arg0's field name for `append(s.f, x)`, else null
     StepList steps          (9.7) CallBuiltinLVMember's chain form: arg0

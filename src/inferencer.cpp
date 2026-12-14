@@ -6026,6 +6026,28 @@ void Inferencer::stamp_ctypes(Construct *n, StaticTypeRef dest)
             args->ctype =
                 untyped && !zero_fill ? nullptr
                 : ctype_made(call, own, dest ? dest : own, dict);
+            /* hole 1: keys / values / dict of a source seen through
+             * `dyn`, filter of one, takes its type from that source at
+             * run time (ctype_from_src) - a guess here would claim what
+             * the source does not promise. A TYPED place still decides
+             * (the container is built for it), and one only `dyn`
+             * reaches stays untyped. */
+            {
+                const std::string_view bn = cid->uid->val;
+                const auto &ae = args->elems;
+                const int si = bn == "filter" ? 1
+                    : bn == "keys" || bn == "values"
+                      || (bn == "dict" && ae.size() == 1) ? 0 : -1;
+                const bool typed_place = dest && !ctype_dyn_place.count(call)
+                    && static_type_resolve(dest)->kind
+                           != StaticTypeKind::Dyn;
+                args->ct_src = si >= 0 && static_cast<size_t>(si) < ae.size()
+                    && !untyped && !typed_place
+                    && static_type_resolve(type_of(ae[si].get()))->kind
+                           == StaticTypeKind::Dyn;
+                if (args->ct_src)
+                    args->ctype = nullptr;
+            }
             /* rule 4: the storage follows the type. A variable's direct
              * right-hand side got its storage from the variable
              * (set_array_repr_hint); anywhere else - an argument, a
@@ -8053,6 +8075,11 @@ StaticTypeRef Inferencer::builtin_result(const UniqueId *name, ExprList *args)
         if (args->elems.size() == 1) {
             StaticTypeRef a0 = static_type_resolve(arg(0));
             if (is_unknown(a0)) return bottom;
+            /* (hole 1: a `dyn` argument may be the pairs or the default
+             * value - which, only the run time knows; `dyn`, carrying
+             * the nullability what it was made of has, ct_src) */
+            if (a0->kind == StaticTypeKind::Dyn)
+                return A.dyn_ty();
             if (a0->kind != StaticTypeKind::Array && a0->kind !=
                 StaticTypeKind::None)
                 return A.dict_of(A.none_ty(), a0);
@@ -8158,15 +8185,23 @@ StaticTypeRef Inferencer::builtin_result(const UniqueId *name, ExprList *args)
     if (n == "sort" || n == "rev_sort" || n == "reverse")
         return arg(0);             /* sort(array, [func]) -> array */
 
+    /* keys / values of a dict seen through `dyn` (hole 1): the
+     * compiler does not know the dict's key or value type, so the result
+     * is `dyn`, as a copy of one is (clone, sort, filter) - and it
+     * carries, at run time, the nullability its source's part has
+     * (ExprList::ct_src). An array<dyn> here would claim keys that are
+     * never none, which a dict<dyn?, V> does not promise. */
     if (n == "keys") {
         StaticTypeRef d = static_type_resolve(arg(0));
         if (is_unknown(d)) return bottom;   /* defer */
+        if (d->kind == StaticTypeKind::Dyn) return A.dyn_ty();
         return A.array_of(d->kind == StaticTypeKind::Dict ? d->key :
             A.dyn_ty());
     }
     if (n == "values") {
         StaticTypeRef d = static_type_resolve(arg(0));
         if (is_unknown(d)) return bottom;   /* defer */
+        if (d->kind == StaticTypeKind::Dyn) return A.dyn_ty();
         return A.array_of(d->kind == StaticTypeKind::Dict ? d->val :
             A.dyn_ty());
     }

@@ -59,6 +59,9 @@ struct ArgLocs {
     /* Q2: the stored value is checked against the container's own type
      * (append / push / insert through `dyn`) - Construct::ct_store */
     bool ct_store = false;
+    /* hole 1: the container takes its type from its source, seen through
+     * `dyn` (keys / values / dict / filter) - Construct::ct_src */
+    bool ct_src = false;
     const ArgLoc *arg(size_t i) const { return &args[i]; }
 };
 /*

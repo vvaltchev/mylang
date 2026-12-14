@@ -485,6 +485,7 @@ build_arglocs(ExprList *exprList, ArgLoc *locbuf, size_t n)
     al.arr_hint = exprList->arr_hint;
     al.ctype = exprList->ctype;
     al.ct_store = exprList->ct_store;
+    al.ct_src = exprList->ct_src;
     return al;
 }
 
@@ -542,6 +543,19 @@ EvalValue ctyped_v(EvalContext *ctx, const ArgLocs *al, const EvalValue *args,
 {
     EvalValue r = FV(ctx, al, args, n);
     stamp_ctype(r, al->ctype);
+    return r;
+}
+
+/* hole 1: a builder whose source the compiler saw only through `dyn`
+ * (ArgLocs::ct_src) takes its type from that source (ctype_from_src);
+ * any other call, the stamped one (ctyped_v) */
+template <decltype(Builtin::func_v) FV, CtSrc W>
+EvalValue ctyped_src_v(EvalContext *ctx, const ArgLocs *al,
+                       const EvalValue *args, size_t n)
+{
+    EvalValue r = FV(ctx, al, args, n);
+    stamp_ctype(r, al->ct_src && n >= 1 ? ctype_from_src(W, args[0])
+                                        : al->ctype);
     return r;
 }
 
@@ -743,10 +757,11 @@ const EvalContext::SymbolsType EvalContext::const_builtins =
     make_const_builtin_mf("filter", ctyped_tw<builtin_filter>, true),
 
     /* Dictionary builtins */
-    make_const_builtin_v<ctyped_v<builtin_keys>>("keys"),
-    make_const_builtin_v<ctyped_v<builtin_values>>("values"),
+    make_const_builtin_v<ctyped_src_v<builtin_keys, CtSrc::keys>>("keys"),
+    make_const_builtin_v<ctyped_src_v<builtin_values, CtSrc::values>>(
+        "values"),
     make_const_builtin_v<ctyped_v<builtin_kvpairs>>("kvpairs"),
-    make_const_builtin_v<ctyped_v<builtin_dict>>("dict"),
+    make_const_builtin_v<ctyped_src_v<builtin_dict, CtSrc::dict>>("dict"),
     make_const_builtin_v<ctyped_v<builtin_make_dict>>("make_dict"),
     make_const_builtin_v<builtin_get>("get"),         /* dict lookup -> opt V */
     make_const_builtin_v<builtin_get_throw>("get!"),  /* lookup or throw -> V */

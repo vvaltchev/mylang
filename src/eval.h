@@ -1158,6 +1158,22 @@ void stamp_ctype(const EvalValue &v, const TypeAnnot *t) noexcept;
  * that was made, or is not this literal's to type) */
 void stamp_ctype_top(const EvalValue &v, const TypeAnnot *t) noexcept;
 
+/*
+ * Hole 1 (plans/strict-container-types.md): the type a container built
+ * from a SOURCE the compiler saw only through `dyn` takes from that
+ * source at run time (Construct::ct_src) - instead of a compile-time
+ * guess, which claimed what the source does not promise (`keys` of a
+ * dict<dyn?, int> as an array<dyn>). keys / values / dict(pairs): a
+ * DYNAMIC container (its parts `dyn`, as one made where `dyn` is declared
+ * is - choice 8), nullable exactly where the source's part is - the one
+ * bit of the source's type that says whether it may hold none. filter: the
+ * source's own type, as a copy keeps it. Null (untyped - it takes
+ * anything, and what it holds is checked where it enters a typed place)
+ * for a source with no type of its own, or whose part nothing filled.
+ */
+enum class CtSrc : unsigned char { keys, values, dict, filter };
+const TypeAnnot *ctype_from_src(CtSrc what, const EvalValue &src) noexcept;
+
 /* Q2: a BAKED mutable value (a LiteralObj's) with its fresh containers
  * typed `t`: stamped in place when untyped, COPIED when another node's
  * stamp already gave it a different type (two nodes may share one baked
