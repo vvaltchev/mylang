@@ -848,6 +848,10 @@ private:
     /* Q2 (plans/typed-containers.md): the type a container is MADE with
      * (Construct::ctype) - see stamp_ctypes */
     const TypeAnnot *ctype_of(StaticTypeRef t, bool dict);
+    /* choice 8: what a container made where `dyn` is declared carries */
+    const TypeAnnot *ctype_dynamic(StaticTypeRef own, bool dict);
+    const TypeAnnot *ctype_made(const Construct *n, StaticTypeRef own,
+                                StaticTypeRef place, bool dict);
     void stamp_ctypes(Construct *n, StaticTypeRef dest);
     /* stamp_ctypes is inside a template's base body */
     bool stamp_in_tmpl_base = false;
@@ -4753,7 +4757,7 @@ void Inferencer::stamp_literal_coerce(Construct *n, StaticTypeRef t)
      * values', so a type would claim what the storage cannot hold) */
     const bool dict = ctag(n) == ConstructType::lit_dict;
     n->ctype = ctype_dyn_place.count(n)
-        ? (dict ? annot_dyn_dict() : annot_dyn_array())
+        ? ctype_dynamic(type_of(n), dict)
         : t->kind == StaticTypeKind::Dyn ? nullptr
         : ctype_of(t, dict);
     if (ctag(n) == ConstructType::lit_arr) {
@@ -5848,8 +5852,6 @@ const TypeAnnot *Inferencer::ctype_of(StaticTypeRef t, bool dict)
     /* (a place's or a node's own type: never null) */
     t = static_type_resolve(t);
     ML_CHECK(t);
-    if (t->kind == StaticTypeKind::Dyn)
-        return dict ? annot_dyn_dict() : annot_dyn_array();
     if (t->kind != (dict ? StaticTypeKind::Dict : StaticTypeKind::Array))
         return nullptr;
     if (dict ? comp_unfilled(t->key) && comp_unfilled(t->val)
@@ -5867,6 +5869,52 @@ const TypeAnnot *Inferencer::ctype_of(StaticTypeRef t, bool dict)
     return annot_intern(*a);
 }
 
+/*
+ * Choice 8 (the maintainer, 2026-12-14): a container MADE where `dyn` is
+ * declared is DYNAMIC - each component is `dyn` - and takes its
+ * nullability from what it is made of (`own`, its own static type), as
+ * one made for an inferred variable does: `var dyn d = [1, 2]` is an
+ * array<dyn>, `[1, none]` and `[none]` an array<dyn?>, a dict each of its
+ * key and value on its own. `dyn` is not `dyn?` (rule 3): knowing that no
+ * element is none is worth keeping, so the place does not widen it. A
+ * component nothing filled (`[]`, `dict(0)`'s key) stays unfilled (#80),
+ * so an empty one is untyped and takes anything until a typed place
+ * types it. A container whose own type is not one (`dyn`) refuses
+ * nothing: the dynamic type with every component nullable.
+ */
+const TypeAnnot *Inferencer::ctype_dynamic(StaticTypeRef own, bool dict)
+{
+    own = static_type_resolve(own);
+    if (own->kind != (dict ? StaticTypeKind::Dict : StaticTypeKind::Array)) {
+        /* only an array: every caller takes `dict` from the node's own
+         * type (a dict literal, a dict value, a builder whose type is a
+         * dict), so a dict-making node's own type is a dict - what gets
+         * here is an array builder over a `dyn` (filter, map) */
+        ML_CHECK(!dict);
+        return annot_dyn_array();
+    }
+    const auto comp = [&](StaticTypeRef c) {
+        return comp_unfilled(c)
+            ? c : A.with_opt(A.dyn_ty(), static_type_resolve(c)->opt);
+    };
+    return ctype_of(dict ? A.dict_of(comp(own->key), comp(own->val))
+                         : A.array_of(comp(own->elem)), dict);
+}
+
+/* the type node `n`, whose own static type is `own`, is MADE with where
+ * it lands in `place` (a variable's, else its own): dynamic where `dyn`
+ * is declared - the variable's type, or the place set_array_repr_hint
+ * marked - else the place's */
+const TypeAnnot *Inferencer::ctype_made(const Construct *n,
+                                        StaticTypeRef own,
+                                        StaticTypeRef place, bool dict)
+{
+    if (ctype_dyn_place.count(n)
+            || static_type_resolve(place)->kind == StaticTypeKind::Dyn)
+        return ctype_dynamic(own, dict);
+    return ctype_of(place, dict);
+}
+
 /* Q2: a BAKED mutable value's containers take the type `t` gives them
  * (eval.cpp: ctype_restamp, which copies a value another node already
  * gave a different type) */
@@ -5876,9 +5924,7 @@ void Inferencer::stamp_lit_obj_ctype(LiteralObj *lo, StaticTypeRef t)
     const bool dict = v.is<intrusive_ptr<DictObject>>();
     if (lo->is_immutable() || (!dict && !v.is<SharedArrayObj>()))
         return;
-    const TypeAnnot *ct = ctype_dyn_place.count(lo)
-        ? (dict ? annot_dyn_dict() : annot_dyn_array())
-        : ctype_of(t, dict);
+    const TypeAnnot *ct = ctype_made(lo, type_of(lo), t, dict);
     if (ct)
         lo->set_literal_value(ctype_restamp(v, ct));
 }
@@ -5979,9 +6025,7 @@ void Inferencer::stamp_ctypes(Construct *n, StaticTypeRef dest)
             const bool untyped = ctype_untyped.count(call) != 0;
             args->ctype =
                 untyped && !zero_fill ? nullptr
-                : ctype_dyn_place.count(call)
-                    ? (dict ? annot_dyn_dict() : annot_dyn_array())
-                    : ctype_of(dest ? dest : own, dict);
+                : ctype_made(call, own, dest ? dest : own, dict);
             /* rule 4: the storage follows the type. A variable's direct
              * right-hand side got its storage from the variable
              * (set_array_repr_hint); anywhere else - an argument, a
@@ -6049,8 +6093,7 @@ void Inferencer::stamp_ctypes(Construct *n, StaticTypeRef dest)
         const StaticTypeRef own = static_type_resolve(type_of(n));
         if (own->kind == StaticTypeKind::Array) {
             n->ctype = ctype_untyped.count(n) ? nullptr
-                : ctype_dyn_place.count(n) ? annot_dyn_array()
-                : ctype_of(dest ? dest : own, false);
+                : ctype_made(n, own, dest ? dest : own, false);
             /* the sum holds its operands' elements, shared (rule 1) */
             if (n->ctype && !ctype_dyn_place.count(n)) {
                 const StaticTypeRef t =
@@ -6135,9 +6178,11 @@ void Inferencer::stamp_ctypes(Construct *n, StaticTypeRef dest)
  * typed it, an `array<str>` holding the nones `array(n)` was filled with
  * (`func mk(n) => array(n); var q = mk(2); q[0] = "s";` - the
  * tree-walker raised TypeErrorEx at `len(q[1])`, -nj one with no caret,
- * the JIT printed 0). A place whose type is not an array - a `dyn` -
- * decides it as before (choice 8). A template BASE's body is not
- * checked, so its calls are left to its instances.
+ * the JIT printed 0). A `dyn` place decides nothing either: such an
+ * array is filled with none, so it is made an array<dyn?> there (choice
+ * 8 takes a dynamic container's nullability from what it holds). A
+ * template BASE's body is not checked, so its calls are left to its
+ * instances.
  */
 bool Inferencer::decide_array_n(Construct *n, StaticTypeRef place)
 {
@@ -6166,9 +6211,10 @@ bool Inferencer::decide_array_n(Construct *n, StaticTypeRef place)
                 && !arrn_dyn.count(call->node_id)) {
             const StaticTypeRef t =
                 place ? static_type_resolve(place) : nullptr;
-            if (!t || (t->kind == StaticTypeKind::Array
-                       && static_type_resolve(t->elem)->kind
-                              == StaticTypeKind::None)) {
+            if (!t || t->kind == StaticTypeKind::Dyn
+                    || (t->kind == StaticTypeKind::Array
+                        && static_type_resolve(t->elem)->kind
+                               == StaticTypeKind::None)) {
                 arrn_dyn.insert(call->node_id);
                 marked = true;
             } else if (t->kind == StaticTypeKind::Array) {

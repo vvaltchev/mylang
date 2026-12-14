@@ -1,0 +1,135 @@
+# Choice 8 (plans/strict-container-types.md, decided 2026-12-14; README,
+# "A container made where `dyn` is declared"): a container MADE where
+# `dyn` is declared is dynamic - each component is `dyn` - and takes its
+# nullability from what it is made of, as one made for an inferred
+# variable does. `dyn` is not `dyn?` (rule 3): [1, 2] is an array<dyn>,
+# which refuses a none; [1, none] an array<dyn?>, which takes one. Every
+# kind of node that makes a container is here - a written literal, a
+# literal the parser bakes, a builder call, an array sum - and the empty
+# one, which nothing fills: it carries no type, takes anything, and takes
+# the type of the first typed place it enters. Each store runs in a loop,
+# so the JIT's inline store tier runs it too.
+
+# (with -nti no container is given a type, so the type-driven refusals
+# are asserted on a typed run only)
+var typed = typestr(runtime(0)) == "dyn";
+var bad = 0;
+func want(str what, opt dyn got, opt dyn exp) {
+    if (got != exp) {
+        print("FAIL " + what + ": got " + str(got) + ", expected "
+              + str(exp));
+        bad++;
+    }
+}
+
+# a none the compiler cannot see, and a value that is not one
+var dyn holes = runtime([none, 7]);
+
+# how many of two stores of holes[] into `c` at index `k` are refused
+func refusals(dyn c, dyn k) {
+    var n = 0;
+    for (var i = 0; i < 2; i++) {
+        try { c[k] = holes[i]; }
+        catch (TypeErrorEx) { n++; }
+    }
+    return n;
+}
+
+# whether `c` enters an array<dyn> parameter / an array<dyn?> one
+func plain(array<dyn> a) => len(a);
+func nullable(array<dyn?> a) => len(a);
+func enters(dyn c) {
+    var r = "";
+    try { plain(c); r += "dyn "; } catch (TypeErrorEx) { r += "- "; }
+    try { nullable(c); r += "dyn?"; } catch (TypeErrorEx) { r += "-"; }
+    return r;
+}
+
+# ---- written literals: no none, an array<dyn>; a none, an array<dyn?>
+var dyn a1 = [1, "s"];
+want("[1, \"s\"] refusals", refusals(a1, 0), typed ? 1 : 0);
+want("[1, \"s\"] kept", a1[0], 7);
+var dyn a2 = [1, "s", none];
+want("[1, \"s\", none] refusals", refusals(a2, 0), 0);
+want("[1, \"s\", none] kept", a2[0], 7);
+var dyn a3 = [none];
+want("[none] refusals", refusals(a3, 0), 0);
+var dyn a4 = [[1], none];
+want("[[1], none] refusals", refusals(a4, 0), 0);
+if (typed) {
+    want("[1, \"s\"] enters", enters(a1), "dyn -");
+    want("[1, \"s\", none] enters", enters(a2), "- dyn?");
+}
+
+# ---- a literal the parser bakes (constant elements)
+var dyn b1 = [1 > 0, 1 > 1];
+want("baked refusals", refusals(b1, 1), typed ? 1 : 0);
+var dyn b2 = [1 > 0, none];
+want("baked none refusals", refusals(b2, 1), 0);
+if (typed)
+    want("baked enters", enters(b1) + " " + enters(b2), "dyn - - dyn?");
+
+# ---- dicts: the key and the value each on their own
+var dyn d1 = {"k": 1};
+want("dict value refusals", refusals(d1, "k"), typed ? 1 : 0);
+var dyn d2 = {"k": none};
+want("dict nullable value refusals", refusals(d2, "k"), 0);
+var dyn d3 = {"k": 1};
+var key_refused = 0;
+try { d3[holes[0]] = 1; } catch (TypeErrorEx) { key_refused++; }
+want("dict key refusal", key_refused, typed ? 1 : 0);
+var dyn d4 = {none: 1};
+d4[holes[0]] = 2;
+want("dict nullable key", d4[none], 2);
+
+# ---- builder calls: by their own type
+var dyn r1 = range(3);
+want("range refusals", refusals(r1, 0), typed ? 1 : 0);
+var dyn r2 = keys({1: "a", 2: "b"});
+want("keys refusals", refusals(r2, 0), typed ? 1 : 0);
+var dyn r3 = values({1: "a", 2: none});
+want("values refusals", refusals(r3, 0), 0);
+# array(n) is filled with none: an array<dyn?>; array(n, v) by its value
+var dyn r4 = array(2);
+want("array(n) refusals", refusals(r4, 0), 0);
+want("array(n) value", str(r4), "[7, <none>]");
+var dyn r5 = array(2, 0);
+# (with -nti its storage is flat int, which refuses a none too)
+want("array(n, v) refusals", refusals(r5, 0), 1);
+if (typed)
+    want("builders enter", enters(r1) + " " + enters(r4), "dyn - - dyn?");
+# (an array<dyn?>, not untyped: an untyped one, its nones fitting, would
+# enter an array<str?> and take its type)
+func strs(array<str?> a) => len(a);
+var dyn r6 = array(2);
+var strs_refused = 0;
+try { strs(r6); } catch (TypeErrorEx) { strs_refused++; }
+want("array(n) is not untyped", strs_refused, typed ? 1 : 0);
+
+# ---- an array sum
+var dyn s1 = [1, 2] + [3];
+# (with -nti its storage is flat int, which refuses a none too)
+want("sum refusals", refusals(s1, 0), 1);
+var dyn s2 = [1, 2] + [none];
+want("nullable sum refusals", refusals(s2, 0), 0);
+
+# ---- an empty literal carries no type: it takes anything, then the
+# type of the first typed place it enters
+var dyn e = [];
+append(e, holes[0]);
+append(e, "s");
+want("empty takes anything", str(e), "[<none>, \"s\"]");
+var dyn e2 = [];
+func ints(array<int> a) => len(a);
+ints(e2);
+var int_refused = 0;
+try { append(e2, "s"); } catch (TypeErrorEx) { int_refused++; }
+want("empty took array<int>", int_refused, typed ? 1 : 0);
+
+# ---- a container NAMED here keeps its own type (it is not made here)
+var inferred = [1, none];
+var dyn named = inferred;
+want("named refusals", refusals(named, 1), 0);
+
+assert(bad == 0);
+print("ok");

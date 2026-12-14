@@ -115,10 +115,11 @@ const TypeAnnot *annot_nonopt(const TypeAnnot *a)
 }
 
 /* (annot_table's note: a plain pointer, no initialization guard)
- * The DYNAMIC types - what a container made where `dyn` is declared
- * carries: they refuse nothing, so their components are `dyn?` (rule 3:
- * a `dyn` component is never none, and array<dyn> is a fixed type, rule
- * 2) */
+ * The DYNAMIC array type that refuses nothing, so its element is `dyn?`
+ * (rule 3: a `dyn` component is never none, and array<dyn> is a fixed
+ * type, rule 2) - what an array made where `dyn` is declared carries
+ * when its own type is no array (an array builder over a `dyn`;
+ * choice 8: Inferencer::ctype_dynamic) */
 const TypeAnnot *annot_dyn_array()
 {
     static const TypeAnnot *a = nullptr;
@@ -128,19 +129,6 @@ const TypeAnnot *annot_dyn_array()
                                       nullptr, nullptr, nullptr});
         a = annot_intern_key(AnnotKey{DeclType::arr, false, nullptr,
                                       d, nullptr, nullptr});
-    }
-    return a;
-}
-
-const TypeAnnot *annot_dyn_dict()
-{
-    static const TypeAnnot *a = nullptr;
-    if (!a) {
-        const TypeAnnot *d =
-            annot_intern_key(AnnotKey{DeclType::dyn, true, nullptr,
-                                      nullptr, nullptr, nullptr});
-        a = annot_intern_key(AnnotKey{DeclType::dict, false, nullptr,
-                                      nullptr, d, d});
     }
     return a;
 }

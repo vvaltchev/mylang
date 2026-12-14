@@ -2754,6 +2754,52 @@ static const std::vector<test> tests =
       { "var dyn? q = runtime(none);", "array<dyn> a = [1];",
         "a[0] = q;" },
       &typeid(NullabilityEx), 1, 3, 3, 3 },
+    /* choice 8 (2026-12-14): a container made where `dyn` is declared
+     * is dynamic, and takes its nullability from what it is made of -
+     * a literal, a dict's key and value each on its own; an empty one
+     * carries no type (tests/functional/154 has every engine and -nti) */
+    { "choice 8: a dynamic literal's nullability is its own",
+      { "var dyn h = runtime([none, 7]);",
+        "func put(dyn c, opt dyn k, opt dyn v) {",
+        "    try { c[k] = v; } catch (TypeErrorEx) { return 1; }",
+        "    return 0; }",
+        "var dyn a = [1, \"s\"]; var dyn b = [1, none];",
+        "assert(put(a, 0, h[0]) == 1 && put(b, 0, h[0]) == 0);",
+        "var dyn d = {\"k\": 1}; var dyn e = {none: none};",
+        "assert(put(d, \"k\", h[0]) == 1 && put(d, h[0], 1) == 1);",
+        "assert(put(e, \"k\", h[0]) == 0 && put(e, h[0], 1) == 0);",
+        "var dyn x = []; append(x, h[0]); assert(str(x) == \"[<none>]\");",
+        "func plain(array<dyn> p) => len(p);",
+        "func nul(array<dyn?> p) => len(p);",
+        "assert(plain(a) == 2 && nul(b) == 2);",
+        "var n = 0;",
+        "try { nul(a); } catch (TypeErrorEx) { n++; }",
+        "try { plain(b); } catch (TypeErrorEx) { n++; }",
+        "assert(n == 2);" } },
+    { "choice 8: a dynamic builder's, sum's and baked value's nullability",
+      { "var dyn h = runtime([none, 7]);",
+        "func put(dyn c, opt dyn k, opt dyn v) {",
+        "    try { c[k] = v; } catch (TypeErrorEx) { return 1; }",
+        "    return 0; }",
+        "var dyn r = range(2); var dyn s = [1] + [2];",
+        "var dyn k = [1 > 0, 1 > 1]; var dyn kn = [1 > 0, none];",
+        "assert(put(r, 0, h[0]) == 1 && put(s, 0, h[0]) == 1);",
+        "assert(put(k, 0, h[0]) == 1 && put(kn, 0, h[0]) == 0);",
+        /* array(n) is filled with none, so it is an array<dyn?> */
+        "var dyn an = array(2);",
+        "assert(put(an, 0, \"s\") == 0 && put(an, 1, h[0]) == 0);",
+        /* ...not untyped: that one would enter an array<str?> */
+        "func strs(array<str?> p) => len(p);",
+        "var dyn an2 = array(2); var m = 0;",
+        "try { strs(an2); } catch (TypeErrorEx) { m++; }",
+        "assert(m == 1);",
+        "var dyn dz = dict(0); assert(put(dz, \"k\", h[0]) == 1);",
+        "var dyn dv = values({1: none}); assert(put(dv, 0, h[0]) == 0);",
+        /* filter() over a dyn: its own type is unknown, so it refuses
+         * nothing */
+        "var dyn z = runtime([1, 2]);",
+        "var dyn f = filter(func(opt q) => true, z);",
+        "assert(put(f, 0, h[0]) == 0 && put(f, 1, \"s\") == 0);" } },
     /* choice 6: array(n) of an element type with no zero value */
     { "choice 6: array(n) of a struct whose field type is not known yet",
       { "struct A { B b; }", "struct B { int x; }",
@@ -38323,7 +38369,11 @@ static bool myv_ctype_refused()
         an_int.kind = DeclType::i;
         const TypeAnnot *bad_opt = annot_intern(opt_arr);
         const TypeAnnot *bad_int = annot_intern(an_int);
-        const TypeAnnot *a_dict = annot_dyn_dict();
+        TypeAnnot dict_ii;
+        dict_ii.kind = DeclType::dict;
+        dict_ii.key = std::make_shared<TypeAnnot>(an_int);
+        dict_ii.val = std::make_shared<TypeAnnot>(an_int);
+        const TypeAnnot *a_dict = annot_intern(dict_ii);
         const TypeAnnot *a_arr = annot_dyn_array();
 
         /* the five places, each found so the test cannot pass vacuously */

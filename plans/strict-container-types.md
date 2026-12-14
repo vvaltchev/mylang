@@ -243,8 +243,9 @@ New open point found by the measurement:
 The maintainer was away and asked for reasonable choices, to be reviewed
 later. Each is marked with what it would take to reverse it.
 
-**Choices 5 and 6 CONFIRMED and 4 AMENDED by the maintainer,
-2026-12-04 (below).** **Choices 1-3 CONFIRMED by the maintainer,
+**Choices 7 and 9 CONFIRMED and 8 AMENDED by the maintainer,
+2026-12-14 (below).** **Choices 5 and 6 CONFIRMED and 4 AMENDED by the
+maintainer, 2026-12-04 (below).** **Choices 1-3 CONFIRMED by the maintainer,
 2026-11-27**, with one
 direction for 2: the compiler names the function being called every time
 it can - only a call whose callee depends on a run-time value (several
@@ -304,7 +305,8 @@ decide, and a `dyn` element held the none).
    type with no zero value (`dyn`, a function, a struct with a non-opt
    `dyn` field) is a compile error for `array(n)`: write `array(n, v)`
    or give the element type `?`.
-7. **An explicit `none` element is a `none`, not "no element"** (the
+7. **(CONFIRMED 2026-12-14) An explicit `none` element is a `none`,
+   not "no element"** (the
    question 9 rule kept for an EMPTY container and for `array(n)`):
    `var a = [1, 2]; a[0] = none` makes `a` an `array<int?>` (it was a
    run-time TypeErrorEx from the flat storage), and `[none]` is an
@@ -318,17 +320,31 @@ decide, and a `dyn` element held the none).
    store keeps it `dyn?`; a literal written for a typed place,
    `array<int?> a = [none]`, still has the place's type).
 
-8. **A container made where `dyn` is declared is an `array<dyn?>`**
-   (`dict<dyn?, dyn?>`): the DYNAMIC type, which refuses nothing (it was
-   `array<dyn>`, which rule 2 makes the fixed type of non-none
-   variants - so `var dyn d = [1, none]` held a `none` its own type
-   refused). Consequence: such a container no longer enters an
-   `array<dyn>` parameter (rule 3: an `array<dyn?>` would let a `none`
-   in); `cast<array<dyn>>(d)` converts it. Reversing it means choosing
-   the dynamic type from the literal's own nullability instead (`[1,
-   2]` an `array<dyn>`, `[1, none]` an `array<dyn?>`).
+8. **(AMENDED by the maintainer, 2026-12-14) A container made where
+   `dyn` is declared is DYNAMIC - each component is `dyn` - and takes
+   its nullability from what it is made of**, as `[1, none]` is an
+   `array<int?>`: `var dyn d = [1, 2]` is an `array<dyn>` (a store of a
+   `none` through `d` is refused at run time), `[1, none]` and `[none]`
+   an `array<dyn?>`, a dict its key's and value's each on its own,
+   `array(n)` (made of nones) an `array<dyn?>`, a builder call or an
+   array sum by its own static type. His reason: `dyn` is not `dyn?`,
+   and knowing that no element is none is worth keeping, for an
+   `array<dyn>` too. The provisional choice made every such container an
+   `array<dyn?>` (`dict<dyn?, dyn?>`), which refused nothing - and so
+   kept it out of an `array<dyn>` parameter. Two rules came with it
+   (Claude's): an EMPTY one (`var dyn d = []`) carries no type, as an
+   unfilled container anywhere (question 9) - it takes anything until
+   it first enters a typed place, whose type it then takes; and a
+   container whose own type is not one (`filter()` over a `dyn`) is the
+   `array<dyn?>`, since nothing says what it holds. A container only
+   NAMED there (`var dyn d = a;`) keeps its own type, as before.
+   Implementation: `Inferencer::ctype_dynamic` / `ctype_made`; an
+   `array(n)` assigned to a `dyn` variable is left undecided
+   (`decide_array_n`), so item 1 types it `array<dyn?>`. Tests:
+   tests/functional/154, the `choice 8:` `-rt` rows.
 
-9. **A multi-assignment's literal builds each element for its target**
+9. **(CONFIRMED 2026-12-14) A multi-assignment's literal builds each
+   element for its target**
    (rule 1, increment 3): `a, b = [[d], [d]]` with `array<int> a, b`
    types each element literal as its target, exactly as `a = [d]` does
    - a literal is unpacked as written, so each element IS the value its
@@ -390,6 +406,21 @@ and a field, all checked against the container's own type; a VARIABLE
 has no run-time type to check against). Such a value is caught where it
 next enters a typed place - a parameter's bind, a typed store - as
 before.
+
+The same gap in bulk (found 2026-12-14, OPEN - for the maintainer):
+`keys(d)` / `values(d)` of a dict reached through `dyn` are typed
+`array<dyn>`, though a key may be `none` (rule 6) and so may a value -
+`var dyn d = runtime({none: 1}); var k = keys(d);` makes an
+`array<dyn>` that holds a `none`, which then enters an `array<dyn>`
+parameter (choice 8 now takes a dynamic container's nullability from
+that type, so `var dyn k = keys(d)` is the same `array<dyn>`; the old
+choice 8 made it an `array<dyn?>`). Typing them `array<dyn?>` closes it,
+and costs every program that puts such a result into a non-null typed
+place: `array<int> v = values(dd)` (compiled, checked at run time) is
+then refused at compile time - a `dyn?` element does not fit an `int`
+one - and `var dyn k0 = keys(m)[0]` needs `var dyn?` (measured: three
+`-rt` rows and tests/functional/83). Not done: the choice is the
+maintainer's.
 
 ### A bug found on the way (pre-existing, RULE 1 and RULE 2)
 

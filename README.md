@@ -1942,20 +1942,27 @@ slot = "now a string";           # ok, because it's dyn
     the dict's key type wherever it is inserted, a default dict's read
     included (a read of a missing key inserts it), and `a += b` checks
     and converts each element it appends against `a`'s type, however
-    `a` was reached. A container made where `dyn` is declared
-    (`var dyn d = [1, 2]`, an element of an `array<dyn>`) is dynamic:
-    its type refuses nothing - it is an `array<dyn?>` (a
-    `dict<dyn?, dyn?>`), since a `dyn` element is never `none` - and
-    neither does one whose type nothing gave it (`[]` that nothing
-    filled, or one written where only a `dyn` was known - a literal
+    `a` was reached. A container MADE where `dyn` is declared
+    (`var dyn d = [1, 2]`) is dynamic: each of its components is `dyn`,
+    and it takes its nullability from what it is made of, as any
+    container does. `var dyn d = [1, "s"];` is an `array<dyn>`, so
+    `d[0] = none` is refused (a `dyn` element is never `none`), while
+    `var dyn d = [1, none];` is an `array<dyn?>` and takes one; a dict
+    takes its key's and its value's each on its own (`{"k": none}` is a
+    `dict<dyn,dyn?>`), and `array(2)`, made of `none`s, is an
+    `array<dyn?>`. A container one only NAMES there keeps its own type
+    (`var dyn e = a;`). A container whose type nothing gave it refuses
+    nothing: `[]` that nothing filled (made where `dyn` is declared
+    too), or one written where only a `dyn` was known - a literal
     written inside a dynamic one: in `var dyn d = [[1, none]];` the row
-    takes a string too). A container whose type is known only IN PART
+    takes a string too. A container whose type is known only IN PART
     carries the part that is known: `dict(0)`, a default dict nothing
     stores into by key, is a `dict<dyn,int>` whose key type nothing
-    decided, so through `var dyn e = dict(0);` the store `e["k"] = "s"`
-    is refused (its values are `int`) while `e[1] = 5` and `e["k"] = 7`
-    are both stored; likewise an `[[]]` that nothing fills refuses a
-    `5` (its elements are arrays) and takes any array. The unknown part
+    decided, so through `var e0 = dict(0); var dyn e = e0;` the store
+    `e["k"] = "s"` is refused (its values are `int`) while `e[1] = 5`
+    and `e["k"] = 7` are both stored; likewise an `[[]]` that nothing
+    fills refuses a `5` (its elements are arrays) and takes any array.
+    The unknown part
     takes its type where the container first enters a typed place
     (below). A COPY has its source's type, wherever it is
     written: `clone()`, `reverse()`, `sort()` and `rev_sort()` give an
@@ -1974,18 +1981,19 @@ slot = "now a string";           # ok, because it's dyn
 
     ```
     func takes(array<int> a) => len(a);
-    var dyn d = [1, 2];           # an array<dyn?>
+    var dyn d = [1, 2];           # an array<dyn>
     takes(d);                     # TypeErrorEx: parameter 'a' is declared
                                   # 'array<int>' but the argument is an
-                                  # 'array<dyn?>'
+                                  # 'array<dyn>'
     ```
 
     The container's type must be the place's exactly (*A container's
     type is exact*): an `array<int>` enters neither an `array<dyn>`
     parameter nor an `array<int?>` one, an `array<array<int>>` does not
-    enter an `array<array<dyn>>`, and an `array<dyn?>` - a dynamic
-    container - does not enter an `array<dyn>` (convert it with
-    `cast<array<dyn>>(d)`, which refuses a `none`). A container that
+    enter an `array<array<dyn>>`, and an `array<dyn?>` (`var dyn d =
+    [1, none];`) does not enter an `array<dyn>` (convert it with
+    `cast<array<dyn>>(d)`, which refuses a `none`), nor an `array<dyn>`
+    (`var dyn d = [1, 2];`) an `array<dyn?>`. A container that
     carries no type - one only a `dyn` reaches, such as an element of an
     `array<dyn>` - is checked by what it holds and then TAKES the
     place's type, so the place's type stays true however the container
@@ -3970,7 +3978,7 @@ func mk2(n) { array<str> a = array(n); return a; }   # ["", ""] - typed
 ```
 
 One made where `dyn` is declared (`var dyn d = array(2)`) is an
-`array<dyn?>` too. An element
+`array<dyn?>` too: it is made of `none`s. An element
 type with no zero value - a non-`opt` `dyn`, a struct with a non-`opt`
 `dyn` field, a struct field whose struct is declared further down - is a
 compile error: give a fill value, `array(n, v)`, or make the element type

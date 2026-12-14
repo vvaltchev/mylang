@@ -281,10 +281,10 @@ var dyn lf = [1 * 1.5, 2.5];
 want("folded dyn storage", [array_storage(lb), array_storage(lf)],
      ["general", "general"]);
 ls[0] = 5;
-lb[1] = none;
+lb[1] = "t";
 lf[0] = "f";
 want("folded dyn writes", [ls, lb, lf],
-     [[5, "b", "c"], [true, none], ["f", 2.5]]);
+     [[5, "b", "c"], [true, "t"], ["f", 2.5]]);
 pure func mk_s(str t) => split(t, " ");
 pure func mk_p(n) => [Q(n), Q(n + 1)];
 pure func mk_b(n) => [n > 0, n > 1];

@@ -4759,10 +4759,18 @@ decisions behind it: `plans/archived/type-inference.md`,
   `dyn x;` (no zero value); `value_fits` / `ct_fit` refuse a `none` for
   a non-opt `dyn` annotation at run time, and the JIT's inline
   `array<dyn>` store tier declines a `none` to that helper. A
-  container made at a `dyn` place carries the DYNAMIC type, which
-  refuses nothing - `array<dyn?>` / `dict<dyn?, dyn?>`
-  (`annot_dyn_array` / `annot_dyn_dict`) - while the fixed `array<dyn>`
-  is `annot_array_of_dyn`; that inline tier takes both pointers, the
+  container MADE at a `dyn` place is DYNAMIC - each component `dyn` -
+  and takes its nullability from its own static type
+  (`Inferencer::ctype_dynamic`, choice 8 as the maintainer decided it
+  2026-12-14: `var dyn d = [1, 2]` is an `array<dyn>`, `[1, none]` an
+  `array<dyn?>`, an unfilled component stays unfilled, and an own type
+  that is no container refuses nothing). `ctype_made` is the one test
+  for "made at a `dyn` place" (the node set_array_repr_hint marked, or
+  a `dyn` destination) - every creation node's stamp goes through it.
+  The fully nullable `array<dyn?>` is `annot_dyn_array` (no dict twin:
+  a dict-making node's own type is always a dict, so only an array
+  builder over a `dyn` has no own type to keep), the fixed `array<dyn>` is
+  `annot_array_of_dyn`; the inline tier takes both array pointers, the
   second for a value that is not none. `fit_annot_of` keeps a `dyn?`
   component's `opt` (it dropped it while a `dyn` checked nothing, so
   `["a", none] + [runtime(5)]`, statically an `array<dyn?>`, was

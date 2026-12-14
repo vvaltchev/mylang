@@ -92,12 +92,24 @@ refused = 0;
 try { count(runtime([1, 2, 3])); } catch (TypeErrorEx) { refused++; }
 want("array<int> entry", refused, typed ? 1 : 0);
 
-# ---- a container made where `dyn` is declared refuses nothing (its type is
-# the dynamic array<dyn?>)...
+# ---- a container made where `dyn` is declared is dynamic - its elements
+# are `dyn` - and takes its nullability from what it is made of (choice
+# 8): [1, "s"] is an array<dyn>, which refuses a none...
 var dyn made = [1, "s"];
+refused = 0;
+for (var i = 0; i < 3; i++) {
+    try { made[i % 2] = holes[i]; }
+    catch (TypeErrorEx) { refused++; }
+}
+want("dynamic container refusals", refused, typed ? 1 : 0);
+want("dynamic container", str(made), typed ? "[3, \"s\"]" : "[3, <none>]");
+
+# ---- ...and one made of a none, [1, "s", none], an array<dyn?>, which
+# takes one
+var dyn made_n = [1, "s", none];
 for (var i = 0; i < 3; i++)
-    made[i % 2] = holes[i];
-want("dynamic container", str(made), "[3, <none>]");
+    made_n[i % 2] = holes[i];
+want("dynamic nullable container", str(made_n), "[3, <none>, <none>]");
 
 # ---- ...while an INFERRED array<dyn> is the fixed type: a none is refused,
 # on a warmed loop too (the JIT's inline store tier declines it to its

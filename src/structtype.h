@@ -83,10 +83,11 @@ struct TypeAnnot {
 const TypeAnnot *annot_intern(const TypeAnnot &a);
 /* `a` (interned) with its top-level `opt` cleared */
 const TypeAnnot *annot_nonopt(const TypeAnnot *a);
-/* the interned array<dyn?> / dict<dyn?, dyn?>: a DYNAMIC container's
- * type (it refuses nothing) */
+/* the interned array<dyn?>: the DYNAMIC array type that refuses
+ * nothing (one made where `dyn` is declared out of something that may
+ * hold none, or whose own type is unknown - an array builder over a
+ * `dyn`; a dict-making node's own type is always a dict) */
 const TypeAnnot *annot_dyn_array();
-const TypeAnnot *annot_dyn_dict();
 /* the interned array<dyn>: the fixed type whose elements are variants
  * that are never none (rule 2) */
 const TypeAnnot *annot_array_of_dyn();
