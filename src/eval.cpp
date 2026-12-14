@@ -6660,6 +6660,10 @@ EvalValue CastExpr::do_eval(EvalContext *ctx, bool rec) const
         stamp_operand_loc(elem.get(), e);
         throw;
     }
+    if (fit) {                  /* hole 2: a check, yielding the value */
+        check_fit_loc(v, *fit, elem->start, elem->end);
+        return v;
+    }
     return cast_value_loc(v, *to, ctx->in_const_eval(), elem->start,
                           elem->end);
 }
@@ -8230,6 +8234,13 @@ ForeachStmt::do_iter(EvalContext *ctx,
 {
     const bool decl = index == 0 ? idsVarDecl : false;
     size_type id_start = 0;
+    /* hole 2: a variable's value checked before its bind (var_fits) */
+    const auto bind_checked = [&](size_type i, const EvalValue &v) {
+        Identifier *id = ids->elems[i].get();
+        if (const FitSpec *f = var_fit(i))
+            check_fit_loc(v, *f, id->start, id->end);
+        bind_loop_var(ctx, decl, id, v);
+    };
 
     if (indexed) {
 
@@ -8270,8 +8281,7 @@ ForeachStmt::do_iter(EvalContext *ctx,
                     container->start, container->end);
 
             for (size_type i = id_start; i < ids->elems.size(); i++)
-                bind_loop_var(ctx, decl, ids->elems[i].get(),
-                              arr_elem_boxed(arr, i - id_start));
+                bind_checked(i, arr_elem_boxed(arr, i - id_start));
 
         } else {
 
@@ -8282,8 +8292,7 @@ ForeachStmt::do_iter(EvalContext *ctx,
              * `ids->elems[1]` read -> an abort under container hardening /
              * UB in a plain release.) */
             if (id_start < ids->elems.size())
-                bind_loop_var(ctx, decl, ids->elems[id_start].get(),
-                              elems[0]);
+                bind_checked(id_start, elems[0]);
         }
 
     } else {
@@ -8300,8 +8309,7 @@ ForeachStmt::do_iter(EvalContext *ctx,
                 container->start, container->end);
 
         for (size_type i = id_start; i < ids->elems.size(); i++)
-            bind_loop_var(ctx, decl, ids->elems[i].get(),
-                          elems[i - id_start]);
+            bind_checked(i, elems[i - id_start]);
     }
 
     if (body)

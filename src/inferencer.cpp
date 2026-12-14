@@ -852,6 +852,12 @@ private:
     const TypeAnnot *ctype_dynamic(StaticTypeRef own, bool dict);
     const TypeAnnot *ctype_made(const Construct *n, StaticTypeRef own,
                                 StaticTypeRef place, bool dict);
+    /* hole 2: a value seen only through `dyn` checked where it lands */
+    bool may_hold_none(Construct *e);
+    std::shared_ptr<const FitSpec> none_fit(FitSpec::Place where,
+                                            const UniqueId *name);
+    void none_check(unique_ptr<Construct> &slot, FitSpec::Place where,
+                    const UniqueId *name);
     void stamp_ctypes(Construct *n, StaticTypeRef dest);
     /* stamp_ctypes is inside a template's base body */
     bool stamp_in_tmpl_base = false;
@@ -4719,6 +4725,14 @@ static DeclType assign_value_widen(StaticTypeRef target, StaticTypeRef val)
  * stores floats although its own type is array<int>. The nested literals
  * are remembered so annotate_hints' own visit of them - before or after
  * this one - does not restamp them from their narrower own type. */
+/* hole 2: a static type `dyn` that is not `dyn?` - a place that never
+ * holds none (rule 3; Inferencer::may_hold_none) */
+static bool nonnull_dyn(StaticTypeRef t)
+{
+    t = static_type_resolve(t);
+    return t && t->kind == StaticTypeKind::Dyn && !t->opt;
+}
+
 void Inferencer::stamp_literal_coerce(Construct *n, StaticTypeRef t)
 {
     /* `t` is the literal's own type or a place's (literal_into's), never
@@ -4760,6 +4774,24 @@ void Inferencer::stamp_literal_coerce(Construct *n, StaticTypeRef t)
         ? ctype_dynamic(type_of(n), dict)
         : t->kind == StaticTypeKind::Dyn ? nullptr
         : ctype_of(t, dict);
+    /* hole 2: an element seen only through `dyn`, into a component that
+     * is never none (a `dyn` one - any other is checked as it converts) */
+    const auto nonnull_part = [](const TypeAnnot *a) {
+        return a && a->kind == DeclType::dyn && !a->opt;
+    };
+    if (const TypeAnnot *ct = n->ctype) {
+        if (!dict && nonnull_part(ct->elem.get()))
+            for (auto &e : static_cast<LiteralArray *>(n)->elems)
+                none_check(e, FitSpec::Place::elem, nullptr);
+        if (dict)
+            for (auto &kv : static_cast<LiteralDict *>(n)->elems) {
+                if (nonnull_part(ct->key.get()))
+                    none_check(kv->key, FitSpec::Place::dict_key, nullptr);
+                if (nonnull_part(ct->val.get()))
+                    none_check(kv->value, FitSpec::Place::dict_val,
+                               nullptr);
+            }
+    }
     if (ctag(n) == ConstructType::lit_arr) {
         auto *la = static_cast<LiteralArray *>(n);
         la->elem_coerce = dt;
@@ -5125,12 +5157,47 @@ void Inferencer::annotate_hints(Construct *n)
         hint_func = prev;
         return;
     }
+    /* hole 2: a foreach variable is a `dyn` the element it binds may make
+     * none when the compiler sees that element only through `dyn`: any
+     * variable over a `dyn` container, and the unpack targets of rows an
+     * array holds as `dyn` (each row is read through `dyn`) */
+    if (ctag(n) == ConstructType::foreach_stmt) {
+        auto *fe = static_cast<ForeachStmt *>(n);
+        fe->var_fits.clear();
+        const StaticTypeRef ct = fe->container
+            ? static_type_resolve(type_of(fe->container.get())) : nullptr;
+        const size_t nvals = fe->ids
+            ? fe->ids->elems.size() - (fe->indexed ? 1 : 0) : 0;
+        if (ct && (is_dyn(ct)
+                   || (nvals >= 2 && ct->kind == StaticTypeKind::Array
+                       && is_dyn(static_type_resolve(ct->elem))))) {
+            std::vector<std::shared_ptr<const FitSpec>> fits(
+                fe->ids->elems.size());
+            bool any = false;
+            /* (an `indexed` loop's first variable is its int counter) */
+            for (size_t i = fe->indexed ? 1 : 0; i < fits.size(); i++) {
+                Identifier *id = fe->ids->elems[i].get();
+                if (id->is_underscore() || !nonnull_dyn(type_of(id)))
+                    continue;
+                fits[i] = none_fit(FitSpec::Place::var, id->uid);
+                any = true;
+            }
+            if (any)
+                fe->var_fits = std::move(fits);
+        }
+    }
     if (ctag(n) == ConstructType::ret) {
         auto *r = static_cast<ReturnStmt *>(n);
         if (hint_func && r->elem && !hint_func->is_template) {
             r->ret_coerce = numeric_widen(hint_func->ret,
                                           type_of(r->elem.get()));
             flow_literals_into(r->elem.get(), hint_func->ret);
+            /* hole 2: a function whose result is `dyn` never returns
+             * none */
+            if (nonnull_dyn(hint_func->ret))
+                none_check(r->elem, FitSpec::Place::ret,
+                           hint_func->decl && hint_func->decl->id
+                               ? hint_func->decl->id->uid : nullptr);
         }
     }
     /* (a selection's arms, wherever it is written: an outer place - a
@@ -5259,6 +5326,11 @@ void Inferencer::annotate_hints(Construct *n)
             else if (StaticTypeRef c = checked_type_of(id))
                 e->rv_fit = store_fit(c, type_of(e->rvalue.get()),
                                       FitSpec::Place::var, id->uid);
+            /* hole 2: a `dyn` variable given a value seen only through
+             * `dyn` */
+            if (!e->rv_fit && nonnull_dyn(type_of(id))
+                    && may_hold_none(e->rvalue.get()))
+                e->rv_fit = none_fit(FitSpec::Place::var, id->uid);
         }
         /* ... and each declared target of a multi-assignment, given what
          * it receives (idlist_elem_types) */
@@ -5283,6 +5355,18 @@ void Inferencer::annotate_hints(Construct *n)
                                : binop_result(compound_binop(e->op), d,
                                               els[i]),
                         FitSpec::Place::var, t->uid);
+                /* hole 2: a `dyn` target given an element seen only
+                 * through `dyn` - of a `dyn` container, or one a literal
+                 * written there may hold none */
+                if (!fits[i] && e->op == Op::assign
+                        && nonnull_dyn(type_of(t))) {
+                    Construct *rv = e->rvalue.get();
+                    auto *rl = node_cast<LiteralArray>(rv);
+                    if (rl ? i < rl->elems.size()
+                                 && may_hold_none(rl->elems[i].get())
+                           : is_dyn(static_type_resolve(type_of(rv))))
+                        fits[i] = none_fit(FitSpec::Place::var, t->uid);
+                }
                 any = any || fits[i];
             }
             if (any)
@@ -5905,6 +5989,93 @@ const TypeAnnot *Inferencer::ctype_dynamic(StaticTypeRef own, bool dict)
  * it lands in `place` (a variable's, else its own): dynamic where `dyn`
  * is declared - the variable's type, or the place set_array_repr_hint
  * marked - else the place's */
+/*
+ * Hole 2 (plans/strict-container-types.md): a value whose static type is
+ * `dyn` - never none (rule 3) - can still be none at run time when the
+ * compiler saw it only through `dyn`: an element or a field read off a
+ * `dyn`, the result of a call through one, `pop` / `top` / `min` / `max`
+ * / `get!` / `sum` of one (and `runtime` / `clone` of such a value, either
+ * arm of a selection). Every place that STORES a value checks it already
+ * - a container's element against the container's own type, a field, a
+ * parameter's bind - and an operator refuses a none it is given; this is
+ * for the places that keep a value without looking at it: a `dyn`
+ * variable (Expr14::rv_fit), a multi-assignment's target (IdList::fits),
+ * a function's result and a literal's element (none_check), a foreach
+ * variable (ForeachStmt::var_fits).
+ */
+bool Inferencer::may_hold_none(Construct *e)
+{
+    if (!e || !nonnull_dyn(type_of(e)))
+        return false;
+    const auto through_dyn = [&](const Construct *base) {
+        return is_dyn(static_type_resolve(type_of(base)));
+    };
+    switch (ctag(e)) {
+    case ConstructType::subscript:
+        return through_dyn(static_cast<Subscript *>(e)->what.get());
+    case ConstructType::member: {
+        auto *m = static_cast<MemberExpr *>(e);
+        return !m->optional && through_dyn(m->what.get());
+    }
+    case ConstructType::call: {
+        auto *call = static_cast<CallExpr *>(e);
+        auto *cid = node_cast<Identifier>(call->what.get());
+        if (cid && names_builtin(cid)) {
+            const std::string_view n = cid->uid->val;
+            const auto &as = call->args->elems;
+            if (as.empty())
+                return false;
+            if (n == "runtime" || n == "clone" || n == "deepclone")
+                return may_hold_none(as[0].get());
+            if (n == "pop" || n == "top" || n == "min" || n == "max"
+                    || n == "get!" || n == "sum")
+                return through_dyn(as[0].get());
+            return false;
+        }
+        /* a call through a value the compiler sees as `dyn` (a user
+         * function's own result is checked at its return) */
+        return through_dyn(call->what.get());
+    }
+    case ConstructType::ternary: {
+        auto *t = static_cast<TernaryExpr *>(e);
+        return may_hold_none(t->thenExpr.get())
+               || may_hold_none(t->elseExpr.get());
+    }
+    case ConstructType::coalesce:
+        return may_hold_none(static_cast<CoalesceExpr *>(e)->rhs.get());
+    default:
+        return false;
+    }
+}
+
+std::shared_ptr<const FitSpec> Inferencer::none_fit(FitSpec::Place where,
+                                                    const UniqueId *name)
+{
+    auto f = std::make_shared<FitSpec>();
+    f->annot = fit_annot_of(A.dyn_ty());    /* `dyn`: all but none */
+    f->place = where;
+    f->name = name;
+    return f;
+}
+
+/* hole 2: `slot`'s value, when it may hold none (may_hold_none), is
+ * checked where it is computed - wrapped in a CastExpr's check form, so
+ * the check is part of the expression and survives every inlining */
+void Inferencer::none_check(unique_ptr<Construct> &slot,
+                            FitSpec::Place where, const UniqueId *name)
+{
+    if (!slot || !may_hold_none(slot.get()))
+        return;
+    auto c = make_unique<CastExpr>();
+    c->start = slot->start;
+    c->end = slot->end;
+    c->inline_ctx = slot->inline_ctx;
+    c->fit = none_fit(where, name);
+    c->to = annot_intern(*c->fit->annot);
+    c->elem = std::move(slot);
+    slot = std::move(c);
+}
+
 const TypeAnnot *Inferencer::ctype_made(const Construct *n,
                                         StaticTypeRef own,
                                         StaticTypeRef place, bool dict)

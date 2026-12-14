@@ -395,17 +395,69 @@ decide, and a `dyn` element held the none).
     `opt` parameter adds nothing). The alternative, reusing the one other
     instance when there is exactly one, makes which instance a call runs
     depend on the program's other calls.
+17. **keys / values / dict of a `dyn` are `dyn`, and carry their
+    source's nullability bit** (hole 1, 2026-12-14): `var k = keys(d)`
+    with `d` a `dyn` is written `var dyn k` (measured: no corpus program
+    wrote it otherwise). At run time the result is DYNAMIC (`array<dyn>`
+    or `array<dyn?>`) by the one bit of the source, per the maintainer's
+    one-bit design - not the exact `array<K>`. The exact type would
+    refuse more stores through `dyn` into it (an int into keys of a
+    dict<str, int>); taking it means deriving array<K> from the source's
+    type at run time (an interning per call).
+18. **filter of a `dyn` keeps its source's whole type** (hole 1), as
+    clone / sort / reverse do. This reverses the edge case choice 8 left
+    open: such a filter used to refuse nothing.
+19. **Hole 2 checks the VALUE, not the type.** A value read through
+    `dyn` into a `dyn` place passes when it is not none, and raises when
+    it is - as a parameter's bind already did. The type-level
+    alternative refuses any element of a nullable container read into a
+    `dyn` place even when it holds a value (`var dyn x = h[0]` with `h` an
+    array<int?> holding 1): closer to what the static check does when
+    the type is known, and it needs the check at the READ, where the
+    container is in hand.
+20. **A foreach variable over a `dyn` container (or unpacking rows an
+    array holds as `dyn`) refuses a none element.** A foreach variable
+    cannot be declared, so a loop over a container that holds none
+    converts it (`cast<array<dyn?>>(h)`) or declares its rows
+    (`array<array<dyn?>>`). Measured: two corpus programs (53, 75 - both
+    tests of something else) changed. The alternative is grammar:
+    `foreach (var dyn? x in h)`, letting a loop declare its variable.
+
+Not done (hole 1's last case): `map`, `make_array` and `make_dict` with
+a callback reached through `dyn` build an `array<dyn>` / `dict<K, dyn>`
+from results nothing checked - a callback returning none fills it with
+nones that then enter `array<dyn>` places. The fix checks each callback
+result against the element type as the container is built; in the JIT
+that is a status check after `jit_map_filter` (its stamp call is
+`noexcept`), so it was left for its own change.
 
 ### A gap left by increment 1
 
 A `dyn` READ through a `dyn` (`var dyn n = holes[1]`, where `holes`
-is a `dyn` holding `[1, none]`) can hold `none` at run time: no store
-check runs on a variable (rule 3.3's "an untyped store into a `dyn`
+is a `dyn` holding `[1, none]`) could hold `none` at run time: no store
+check ran on a variable (rule 3.3's "an untyped store into a `dyn`
 place gets the same check" covers a container's element, a dict value
 and a field, all checked against the container's own type; a VARIABLE
-has no run-time type to check against). Such a value is caught where it
-next enters a typed place - a parameter's bind, a typed store - as
-before.
+has no run-time type to check against).
+
+HOLE 2 - DONE 2026-12-14. The value is checked where it lands, in every
+place that keeps a value without looking at it: a `dyn` variable
+(declared or assigned), a multi-assignment target, a foreach variable
+over a `dyn` container (or unpacking rows an array holds as `dyn`, each
+row being read through `dyn`), a function's result when it is `dyn`, a
+literal's `dyn` element. "Seen only through `dyn`" is
+`Inferencer::may_hold_none` - an element / field / dict read off a
+`dyn`, a call through one, pop / top / min / max / get! / sum of one,
+runtime / clone of such a value, either arm of a selection. A refusal
+is a TypeErrorEx naming the place, with the value's caret; a value that
+is not none passes, and a place that may hold none (`var dyn? x`) takes
+it. The check is value-level, as a parameter's bind is - not "refuse a
+nullable container's element even when it holds a value": an operator
+already refuses a none it is given, so only the places that do not look
+were silent. A foreach variable cannot be declared `dyn?`, so a loop
+over a `dyn` container holding none converts it
+(`cast<array<dyn?>>(h)`) - choice 20 asks whether that is the
+right cost. Pinned by tests/functional/157 and the `hole 2:` `-rt` row.
 
 The same gap in bulk - HOLE 1 - DONE 2026-12-14, the maintainer's
 one-bit design ("a flag per array, two per dict: opt or non-opt, not the

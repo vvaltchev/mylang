@@ -4785,9 +4785,22 @@ decisions behind it: `plans/archived/type-inference.md`,
   call only `dyn` reaches stays untyped. `fit_annot_of` keeps a `dyn?`
   component's `opt` (it dropped it while a `dyn` checked nothing, so
   `["a", none] + [runtime(5)]`, statically an `array<dyn?>`, was
-  stamped `array<dyn>` and refused a store the compiler allowed). A `dyn`
-  READ through a `dyn` may still hold none at run time (only a typed
-  parameter's bind catches it - a documented gap). `runtime(x)` returns
+  stamped `array<dyn>` and refused a store the compiler allowed). **Hole
+  2: a value seen only through `dyn` is statically `dyn` yet may hold
+  none** (`Inferencer::may_hold_none`: an element / field / dict read off
+  a `dyn`, a call through one, pop/top/min/max/get!/sum of one, runtime/
+  clone of such, a selection's arm). The places that STORE check it
+  already (a container's own type, a field, a parameter's bind); the
+  places that keep a value without looking are checked where it lands - a
+  `dyn` variable (`Expr14::rv_fit`), a multi-assignment target
+  (`IdList::fits`), a foreach variable over a `dyn` container or
+  unpacking rows an `array<dyn>` holds (`ForeachStmt::var_fits`), and a
+  function's result and a literal's
+  element, where the value is WRAPPED in `CastExpr`'s check form
+  (`CastExpr::fit`, `none_check`): a statement-level field would be lost
+  when the AST inliner pastes a returned expression into its caller,
+  while a check inside the expression survives every inlining.
+  `FitSpec::Place::ret` (myv v50) names a result. `runtime(x)` returns
   `Dyn` with its argument's nullability (its documented opt-out: it
   defers to runtime). `==`/`!=` are always
   well-typed (→ int); ordering is numeric-or-string. `str + anything` → str.

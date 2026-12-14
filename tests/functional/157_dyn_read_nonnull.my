@@ -1,0 +1,126 @@
+# Hole 2 (plans/strict-container-types.md; README, "A value read through
+# `dyn`"): a `dyn` is never none (rule 3), but a value the compiler sees
+# only through `dyn` - an element or a field read off a `dyn`, the result
+# of a call through one, pop / top / min / max / get! / sum of one - can
+# be none at run time. Every place that STORES a value already checked it
+# (an element, a dict value, a field, a parameter). These are the places
+# that keep a value without looking at it, which took the none silently
+# until now: a `dyn` variable (declared or assigned), a literal's
+# element, a function's result, a foreach variable, a multi-assignment's
+# target. Each refuses it with TypeErrorEx; a value that is not none
+# passes. Each runs in a loop, so the JIT runs it too.
+
+# (with -nti nothing is checked by type, so the refusals are asserted on
+# a typed run only)
+var typed = typestr(runtime(0)) == "dyn";
+var bad = 0;
+func want(str what, opt dyn got, opt dyn exp) {
+    if (got != exp) {
+        print("FAIL " + what + ": got " + str(got) + ", expected "
+              + str(exp));
+        bad++;
+    }
+}
+
+var dyn h = runtime([7, none]);
+var dyn dk = runtime({"a": 7, "b": none});
+struct S { opt dyn f; }
+var dyn sv = runtime(S(none));
+var dyn sf = runtime(S(7));
+func give(int i) => i == 0 ? 7 : none;
+var dyn callee = runtime(give);
+func back(dyn hh, int i) { return hh[i]; }
+
+# whether each place refuses element `i` of `h` (0: 7, 1: none)
+func var_decl(int i) {
+    try { var dyn x = h[i]; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func var_assign(int i) {
+    try { var dyn x = 1; x = h[i]; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func lit_elem(int i) {
+    try { var a = [h[i], 2]; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func lit_dict(int i) {
+    try { var d = {"k": h[i]}; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func ret(int i) {
+    try { var dyn? r = back(h, i); return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func unpack(int i) {
+    try { var dyn a, b = [h[i], 2]; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func through_member(dyn s) {
+    try { var dyn x = s.f; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func through_dict(str k) {
+    try { var dyn x = dk[k]; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func through_call(int i) {
+    try { var dyn x = callee(i); return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func through_pop(int i) {
+    try { var dyn hh = runtime([[7], [none]][i]); var dyn x = pop(hh);
+          return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func through_ternary(int i, bool c) {
+    try { var dyn x = c ? h[i] : 7; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+func foreach_var(dyn c) {
+    var n = 0;
+    try { foreach (var x in c) n++; return false; }
+    catch (TypeErrorEx) { return true; }
+}
+
+for (var it = 0; it < 3; it++) {
+    want("var decl takes 7", var_decl(0), false);
+    want("var decl refuses none", var_decl(1), typed);
+    want("var assign takes 7", var_assign(0), false);
+    want("var assign refuses none", var_assign(1), typed);
+    want("literal element takes 7", lit_elem(0), false);
+    want("literal element refuses none", lit_elem(1), typed);
+    want("dict literal value takes 7", lit_dict(0), false);
+    want("dict literal value refuses none", lit_dict(1), typed);
+    want("result takes 7", ret(0), false);
+    want("result refuses none", ret(1), typed);
+    want("unpack target takes 7", unpack(0), false);
+    want("unpack target refuses none", unpack(1), typed);
+    want("field read takes 7", through_member(sf), false);
+    want("field read refuses none", through_member(sv), typed);
+    want("dict read takes 7", through_dict("a"), false);
+    want("dict read refuses none", through_dict("b"), typed);
+    want("call result takes 7", through_call(0), false);
+    want("call result refuses none", through_call(1), typed);
+    want("pop takes 7", through_pop(0), false);
+    want("pop refuses none", through_pop(1), typed);
+    want("ternary arm takes 7", through_ternary(0, true), false);
+    want("ternary arm refuses none", through_ternary(1, true), typed);
+    want("foreach takes ints", foreach_var(runtime([7, 8])), false);
+    want("foreach refuses a none", foreach_var(h), typed);
+    want("foreach over a dict's none key", foreach_var(runtime({none: 1})),
+         typed);
+}
+
+# the places that may hold none take it: a `dyn?` variable, a `dyn?`
+# result, a literal that is nullable for another element, print
+var dyn? n1 = h[1];
+func back_opt(dyn hh, int i) { var dyn? r = hh[i]; return r; }
+var nl = [h[1], none];
+want("dyn? variable", n1, none);
+want("dyn? result", back_opt(h, 1), none);
+want("nullable literal", nl[0], none);
+print(h[1]);
+
+assert(bad == 0);
+print("ok");

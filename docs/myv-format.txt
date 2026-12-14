@@ -2,8 +2,14 @@
 THE .myv STORED-BYTECODE FORMAT
 ================================================================================
 
-Format version 49.  This document describes the on-disk image exhaustively:
+Format version 50.  This document describes the on-disk image exhaustively:
 every record, in order, with its exact byte encoding.
+
+(v50 changes no encoding: a FitSpec's place (9.11a) may now be 5, a
+function's RESULT - the check hole 2 (plans/strict-container-types.md)
+puts around a value the compiler saw only through `dyn` that a function
+returns while its result is a `dyn`, which is never none.  A v49 binary
+refuses such an image ("fit place") rather than misnaming the place.)
 
 (v49: a BuiltinCall (9.15) gains a bool `ct_src` after `ct_store`, and
 MapFilterV's `target2` gains a meaning bit, so its ctype REF moves up one
@@ -1116,10 +1122,12 @@ interned twin and whether it is a built-in exception's are DERIVED
                             fit; must be present for an entry a CheckFitV
                             names
     u8       place          0 variable, 1 field, 2 element, 3 dict value,
-                            4 dict key (the error message's subject); the
-                            reader refuses a larger one
-    uid      name           the field's or variable's name; null (0xFFFFFFFF)
-                            for an element, a dict value or a key
+                            4 dict key, 5 a function's result (v50) - the
+                            error message's subject; the reader refuses a
+                            larger one
+    uid      name           the field's, variable's or function's name;
+                            null (0xFFFFFFFF) for an element, a dict value
+                            or a key, and for a function with no name
 
 9.11b ctypes - the creation ops' container types (v43)
 

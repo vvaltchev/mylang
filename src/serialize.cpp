@@ -2051,7 +2051,7 @@ void read_chunk(Reader &r, Chunk &c)
         FitSpec f;
         f.annot = read_annot(r, 0);
         const uint8_t pl = r.u8v();
-        if (pl > static_cast<uint8_t>(FitSpec::Place::dict_key))
+        if (pl > static_cast<uint8_t>(FitSpec::Place::ret))     /* v50 */
             bad_image("corrupt .myv (fit place)");
         f.place = static_cast<FitSpec::Place>(pl);
         f.name = r.uidv();

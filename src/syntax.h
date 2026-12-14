@@ -2558,6 +2558,18 @@ public:
      * bind. A whole-`p` use or `p.field` write makes the codegen bail. */
     const StructTypeDef *container_struct_def = nullptr;
 
+    /* Hole 2: per loop variable (empty == none), over a container the
+     * compiler sees only through `dyn`, the element it binds may be none
+     * while the variable is a `dyn` (never none): checked before the body
+     * runs (the tree-walker's do_iter, the VM's CheckFitV after
+     * ForeachDynNext), with the variable's caret. Stamped by
+     * annotate_hints. */
+    std::vector<std::shared_ptr<const FitSpec>> var_fits;
+    const FitSpec *var_fit(size_t i) const
+    {
+        return i < var_fits.size() ? var_fits[i].get() : nullptr;
+    }
+
     ForeachStmt()
         : Construct("ForeachStmt", false, ConstructType::foreach_stmt)
         , idsVarDecl(false), indexed(false) { }
@@ -2582,6 +2594,7 @@ public:
         c->unpack_elem_th = unpack_elem_th;
         c->unpack_elem_value = unpack_elem_value;
         c->container_struct_def = container_struct_def;
+        c->var_fits = var_fits;
         return c;
     }
 };
@@ -2720,6 +2733,15 @@ public:
 
     unique_ptr<Construct> elem;         /* x */
     const TypeAnnot *to = nullptr;      /* T, interned (annot_intern) */
+    /* Hole 2: not a conversion the program wrote but a CHECK the
+     * inferencer put around a value it saw only through `dyn`, where that
+     * value lands in a place that keeps it without looking - a function's
+     * result, a literal's element (Inferencer::none_check): the value must
+     * fit `fit` (a `dyn` is never none) and is yielded unchanged. `to` is
+     * then that place's type. Every engine checks it as a store's fit
+     * (check_fit_loc; CheckFitV on the value's slot) - and being part of
+     * the expression, it survives every inlining. */
+    std::shared_ptr<const FitSpec> fit;
 
     CastExpr() : Construct("CastExpr", false, ConstructType::cast) { }
     EvalValue do_eval(EvalContext *ctx, bool rec = true) const override;
@@ -2730,6 +2752,7 @@ public:
         copy_base_fields(*c);
         c->elem = clone_as(elem);
         c->to = to;
+        c->fit = fit;
         return c;
     }
 };

@@ -61,10 +61,12 @@ var dyn d_q = box(Q(s: rs("q"), xs: [1]));
 var dyn d_pval = P(x: ri(3), y: 4.0);       # a struct VALUE, not a box
 var dyn d_c = C(n: ri(5));                  # a class instance
 var dyn d_n = ri(7);
-var dyn d_none = runtime([none])[0];        # read through dyn
+# (a none read through dyn: d_nones[0] - a `dyn` VARIABLE refuses one,
+# hole 2, so a list that holds one is declared to, `array<dyn?>`)
+var dyn d_nones = runtime([none]);
 var dyn d_arr = runtime([1, 2]);
-var launder = [d_int, d_flt, d_bool, d_str, d_p, d_q, d_pval, d_c, d_n,
-               d_none, d_arr];
+array<dyn?> launder = [d_int, d_flt, d_bool, d_str, d_p, d_q, d_pval, d_c,
+                       d_n, d_nones[0], d_arr];
 
 # --- 1. a typed reader meets each laundered value: only its own fits
 func read_i(box<int> b) { int r = *b; return str(r); }
@@ -148,8 +150,9 @@ func store_add(dyn b, dyn v) { *b += v; }
 func store_inc(dyn b) { (*b)++; }
 func store_dec(dyn b) { --*b; }
 var targets = [d_int, d_flt, d_bool, d_str, d_p];
-var vals = [ri(4), rf(0.5), ri(1) == 2, rs("t"), P(x: ri(8), y: 0.0),
-              Q(s: rs("w"), xs: []), d_p, d_c, d_none, d_arr];
+array<dyn?> vals = [ri(4), rf(0.5), ri(1) == 2, rs("t"),
+                    P(x: ri(8), y: 0.0), Q(s: rs("w"), xs: []), d_p, d_c,
+                    d_nones[0], d_arr];
 var store_tab = [];
 foreach (t in targets) {
     var row = "";
@@ -193,11 +196,11 @@ func deref(dyn v) { return *v; }
 var nb = "";
 foreach (v in [d_n, d_pval, d_c, d_arr, rs("s")])
     nb += outcome(func [v] () { deref(v); }) + " ";
-nb += outcome(func [d_none] () { var dyn y = *d_none; }) + " ";
+nb += outcome(func [d_nones] () { var dyn y = *d_nones[0]; }) + " ";
 nb += outcome(func [d_pval] () { *d_pval = P(x: 1, y: 1.0); }) + " ";
 nb += outcome(func [d_n] () { *d_n += 1; }) + " ";
 nb += outcome(func [d_c] () { (*d_c)++; }) + " ";
-nb += outcome(func [d_none] () { var dyn x = (*d_none)--; });
+nb += outcome(func [d_nones] () { var dyn x = (*d_nones[0])--; });
 want("not a box", nb, "TypeErrorEx TypeErrorEx TypeErrorEx TypeErrorEx "
      + "TypeErrorEx TypeErrorEx TypeErrorEx TypeErrorEx TypeErrorEx "
      + "TypeErrorEx");
@@ -240,21 +243,23 @@ func mk_h(dyn i, dyn p) { var h = H(i: i, p: p); return str(*h.i); }
 var fields = "";
 foreach (pair in [[d_int, d_p], [d_flt, d_p], [d_int, d_q],
                   [d_int, d_pval], [d_n, d_p], [d_int, d_int],
-                  [d_p, d_p], [d_int, d_none]])
+                  [d_p, d_p]])
     fields += outcome(func [pair] () { return mk_h(pair[0], pair[1]); })
               + " ";
-fields += outcome(func [d_int, d_none] () { var h = H(i: d_int, p: d_none);
-                                            h.p.x = 1; });
+fields += outcome(func [d_int, d_nones] () {
+                      return mk_h(d_int, d_nones[0]); }) + " ";
+fields += outcome(func [d_int, d_nones] () {
+                      var h = H(i: d_int, p: d_nones[0]); h.p.x = 1; });
 want("box fields", fields, "ok TypeErrorEx TypeErrorEx TypeErrorEx "
      + "TypeErrorEx TypeErrorEx TypeErrorEx TypeErrorEx TypeErrorEx");
 
 # --- 8. box() of none, and the wrong number of arguments
 var dyn bx = runtime(box);
 var bargs = "";
-bargs += outcome(func [d_none] () { box(d_none); }) + " ";
+bargs += outcome(func [d_nones] () { box(d_nones[0]); }) + " ";
 bargs += outcome(func [bx] () { bx(); }) + " ";
 bargs += outcome(func [bx] () { bx(1, 2); }) + " ";
-bargs += outcome(func [bx, d_none] () { bx(d_none); }) + " ";
+bargs += outcome(func [bx, d_nones] () { bx(d_nones[0]); }) + " ";
 bargs += outcome(func () { box(); }) + " ";
 bargs += outcome(func () { var dyn x = box(ri(1), ri(2)); }) + " ";
 var dyn made = bx(ri(6));

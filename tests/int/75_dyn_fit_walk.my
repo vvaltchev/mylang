@@ -61,8 +61,10 @@ func ug(dyn a) {
     array<dyn> h = [[none]];
     var dyn r = h[0];
     pop(r);
-    foreach (e in a)
-        append(r, e);
+    /* (an index loop: a foreach variable over a `dyn` is a `dyn`, which
+     * refuses the none some of these hold - hole 2) */
+    for (var i = 0; i < len(a); i++)
+        append(r, a[i]);
     return r;
 }
 

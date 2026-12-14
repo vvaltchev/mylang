@@ -23,7 +23,10 @@ struct VmProgram;
  * pair cannot drift; ANY format change must bump MYV_FORMAT_VERSION in the
  * same commit.
  */
-constexpr unsigned MYV_FORMAT_VERSION = 49;   /* v49: a BuiltinCall's
+constexpr unsigned MYV_FORMAT_VERSION = 50;   /* v50: a FitSpec's place
+                                                 may be 5, a function's
+                                                 result (hole 2);
+                                                 v49: a BuiltinCall's
                                                  `ct_src` and MapFilterV's
                                                  target2 bit 3 (hole 1: a
                                                  builder over a source

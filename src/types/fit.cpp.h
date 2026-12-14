@@ -585,6 +585,13 @@ std::string annot_type_text(const TypeAnnot *a)
 
 bool value_fits(const EvalValue &v, const TypeAnnot &a, FitMisfit &why)
 {
+    /* a `dyn` place takes anything but none (rule 3) and walks nothing:
+     * hole 2's checks are such places, run on every element a foreach
+     * over a `dyn` binds - building a FitWalk for each tripled such a
+     * loop's instructions (74_dyn_foreach_kv). A none goes on to the
+     * walk, which names the misfit. */
+    if (a.kind == DeclType::dyn && !v.is<NoneVal>())
+        return true;
     FitWalk w;
     return fits(v, &a, w, why);
 }
@@ -724,6 +731,14 @@ TypeErrorEx fit_error(const FitSpec &spec, const FitMisfit &m)
         break;
     case FitSpec::Place::elem:     s = "the element";    break;
     case FitSpec::Place::dict_val: s = "the dict value"; break;
+    case FitSpec::Place::ret:
+        /* hole 2: a function's result is not declared - its type is
+         * what the function returns */
+        s = "'";
+        s += nm;
+        s += "' returns '" + fit_annot_text(*spec.annot) + "' but ";
+        s += fit_subject_text("the value", m);
+        return TypeErrorEx(intern_msg(s));
     default:                       s = "the dict key";   break;
     }
     s += " is declared '" + fit_annot_text(*spec.annot) + "' but ";

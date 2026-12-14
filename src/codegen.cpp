@@ -1019,6 +1019,10 @@ struct Codegen {
         int src;
         if (!compile_boxed_expr(c->elem.get(), src, ops)) /* INT-COV-EXEMPT */
             throw_not_lowered(c);
+        if (c->fit) {           /* hole 2: a check, yielding the value */
+            emit_fit(c->fit, src, c->elem.get(), ops);
+            return src;
+        }
         size_t ti = 0;
         while (ti < chunk.cast_types.size() && chunk.cast_types[ti] != c->to)
             ti++;
@@ -9409,6 +9413,12 @@ struct Codegen {
         nx.node_idx = add_ast_node(fe->container.get());
         const size_t nx_i = code.size();
         code.push_back(nx);          /* .target (end_pc) backpatched */
+        /* hole 2: each variable's value checked (ForeachStmt::var_fits),
+         * at its own caret */
+        for (size_t i = 0; i < fe->ids->elems.size(); i++)
+            if (fe->var_fit(i) && chunk.unpack_targets[tgt_idx][i] >= 0)
+                emit_fit(fe->var_fits[i], chunk.unpack_targets[tgt_idx][i],
+                         fe->ids->elems[i].get(), code);
 
         push_loop();
         if (!compile_scalar_body(body_stmts(fe->body.get()))) {

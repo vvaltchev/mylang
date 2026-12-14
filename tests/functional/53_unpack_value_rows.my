@@ -24,8 +24,11 @@ for (var r = 0; r < 4; r++)
 print("strings", acc, rows[5][0]);
 
 var mix = [[1, 2.5], [3, 4.5]];
-var dyn kinds = [[1, "s"], [2.5, [1, 2]], [{"k": 1}, none],
-                 [func() => 7, true]];
+# (rows that may hold none are declared to: a `dyn` loop target never
+# holds one, so a none bound from a row seen only through `dyn` is
+# refused - hole 2)
+array<array<dyn?>> kinds = [[1, "s"], [2.5, [1, 2]], [{"k": 1}, none],
+                            [func() => 7, true]];
 var fs = 0.0;
 foreach (var p, q in mix) fs += p + q;
 var n = 0;

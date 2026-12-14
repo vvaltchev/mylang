@@ -2825,6 +2825,30 @@ static const std::vector<test> tests =
         "assert(put(d1, \"z\", h[0]) == 1 && put(d2, \"z\", h[0]) == 0);",
         "var dyn fd = filter(func(dyn k, dyn v) => true, ok);",
         "assert(put(fd, \"b\", \"s\") == 1);" } },
+    /* hole 2: a value seen only through `dyn` is refused where it lands
+     * in a place that keeps it without looking - a `dyn` variable, a
+     * literal's element, a result, a foreach variable, a multi-assignment
+     * target - and a value that is not none passes */
+    { "hole 2: a none read through dyn is refused where it lands",
+      { "var dyn h = runtime([7, none]);",
+        "var n = 0;",
+        "try { var dyn x = h[1]; } catch (TypeErrorEx) { n++; }",
+        "try { var dyn y = 1; y = h[1]; } catch (TypeErrorEx) { n++; }",
+        "try { var a = [h[1]]; } catch (TypeErrorEx) { n++; }",
+        "try { var d = {\"k\": h[1]}; } catch (TypeErrorEx) { n++; }",
+        "func back(dyn hh, int i) { return hh[i]; }",
+        "try { var dyn? r = back(h, 1); } catch (TypeErrorEx) { n++; }",
+        "try { foreach (var e in h) { } } catch (TypeErrorEx) { n++; }",
+        "try { var dyn p, q = [h[1], 2]; } catch (TypeErrorEx) { n++; }",
+        "var dyn g = runtime(func() => none);",
+        "try { var dyn z = g(); } catch (TypeErrorEx) { n++; }",
+        "assert(n == 8);",
+        /* a value that is not none passes each of them */
+        "var dyn x0 = h[0]; var a0 = [h[0]]; var dyn p0, q0 = [h[0], 2];",
+        "assert(x0 == 7 && a0[0] == 7 && back(h, 0) == 7 && p0 == 7);",
+        /* and a place that may hold none takes it */
+        "var dyn? n1 = h[1]; var nl = [h[1], none];",
+        "assert(n1 == none && nl[0] == none);" } },
     /* choice 6: array(n) of an element type with no zero value */
     { "choice 6: array(n) of a struct whose field type is not known yet",
       { "struct A { B b; }", "struct B { int x; }",
@@ -32707,11 +32731,10 @@ static bool dyn_fit_messages()
         { "a none into a non-opt element", {
             "array<str> n = [\"x\"];",
             "var dyn holes = runtime([\"y\", none]);",
-            "var dyn h = holes[1];",
-            "n[0] = h;" },
+            "n[0] = holes[1];" },
           /* (a `dyn?` value is refused statically, rule 3; a none read
-           * through a `dyn` - the gap plans/strict-container-types.md
-           * section 8 names - is the store's to refuse) */
+           * through a `dyn` is the store's to refuse - and a `dyn`
+           * variable's, hole 2, so it is stored here as it is read) */
           "the element is declared 'str' but the value is none" },
         { "a box parameter given a box of another kind", {
             "func tb(box<int> b) => *b;",
@@ -33861,7 +33884,9 @@ static bool unpack_fast_bind_shapes()
          * case destructures a whole array, whose offset is 0. */
         { "multi-unpack over a str slice", {
             "var src = split(\"zz aa bbb\", \" \");",
-            "var dyn a = \"\"; var dyn b = \"\";",
+            /* (`dyn?` targets: a `dyn` one checks an element of a
+             * runtime()-hidden array for none, hole 2 - not this tier) */
+            "var dyn? a = \"\"; var dyn? b = \"\";",
             "for (var i = 0; i < 3; i++) { a, b = runtime(src[1:3]); }",
             "assert(a == \"aa\" && b == \"bbb\");" }, 3, false },
         /* MultiUnpackV: the scalar string SPREAD */
@@ -57573,9 +57598,10 @@ static bool jit_unpackv_native()
             "assert(acc == 172);",
             "assert(rows[5][0] == \"n5!!!!\");",
             /* every element kind the tier binds: trivial, str, array,
-             * dict, a closure */
-            "var dyn mix = [[1, \"s\"], [2.5, [1, 2]], [{\"k\": 1}, none],",
-            "               [func() => 7, true]];",
+             * dict, a closure, none (rows that hold one say so: a `dyn`
+             * target refuses a none - hole 2) */
+            "array<array<dyn?>> mix = [[1, \"s\"], [2.5, [1, 2]],",
+            "    [{\"k\": 1}, none], [func() => 7, true]];",
             "var n = 0;",
             "foreach (var p, q in mix) n += 1;",
             "assert(n == 4);" }))

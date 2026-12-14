@@ -373,7 +373,8 @@ void dump_chunk_pools(const Chunk &ch, std::ostringstream &s)
     }
     if (!ch.fit_specs.empty()) {
         static const char *const places[] = {
-            "variable", "field", "element", "dict value", "dict key" };
+            "variable", "field", "element", "dict value", "dict key",
+            "result" };
         s << "; -- fit_specs (" << ch.fit_specs.size() << ") --\n";
         for (size_t i = 0; i < ch.fit_specs.size(); i++) {
             const FitSpec &f = ch.fit_specs[i];

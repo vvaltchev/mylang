@@ -131,6 +131,7 @@ struct FitSpec {
         elem,           /* an array element (a store or an append) */
         dict_val,       /* a dict value */
         dict_key,       /* a dict key */
+        ret,            /* a function's result: `name` (hole 2) */
     };
     std::shared_ptr<const TypeAnnot> annot;
     Place place = Place::elem;

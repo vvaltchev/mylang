@@ -1853,6 +1853,32 @@ slot = "now a string";           # ok, because it's dyn
                       # be none - g's body never runs
     ```
 
+    The same holds wherever such a value lands in a place that keeps it
+    without looking at it: a `dyn` **variable** (declared or assigned), an
+    element of a **literal** whose elements are `dyn`, a function's
+    **result** when it is a `dyn`, a **foreach** variable over a `dyn`
+    container (or unpacking rows an array holds as `dyn`), and a
+    **multi-assignment** target. A value read from or
+    through something the compiler sees only as `dyn` - an element, a
+    field, a dict value, the result of a call through a `dyn`, `pop`,
+    `top`, `min`, `max`, `get!` or `sum` of one - is checked there, and a
+    `none` raises a `TypeErrorEx` naming the place, with the value's
+    caret; any other value passes. A place that may hold `none` takes it:
+    `var dyn? x = h[1];`, a result that is `dyn?`, a literal with another
+    `none` in it. (A foreach variable has no declaration to make `dyn?`:
+    to walk a `dyn` container that holds `none`, convert it -
+    `foreach (var x in cast<array<dyn?>>(h))` - and declare rows that
+    hold `none` as such, `array<array<dyn?>>`.)
+
+    ```
+    var dyn h = runtime([7, none]);
+    var dyn x = h[1];     # TypeErrorEx: 'x' is declared 'dyn' but the
+                          # value is none
+    func f(dyn a) { return a[1]; }
+    f(h);                 # TypeErrorEx: 'f' returns 'dyn' but the value
+                          # is none
+    ```
+
     **A `dyn` value entering a typed place is checked.** The same holds
     for every type, not only for `none`: when a `dyn` value - or a
     container whose element type is `dyn` - goes where a type was

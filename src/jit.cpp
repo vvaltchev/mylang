@@ -28594,7 +28594,24 @@ static bool emit_op(Emitter &e, const Chunk &ck, const Instr &in,
     case OpCode::CheckFitV: {
         /* #49: jit_check_fit(slot, &fit_specs[target2]) - rdi = a_slot,
          * rsi = the baked pool entry. A misfit conveys a loc-less
-         * TypeErrorEx -> exc-stamp (the value's caret) + exit. */
+         * TypeErrorEx -> exc-stamp (the value's caret) + exit.
+         * Hole 2's checks are a non-null `dyn` place's, which every value
+         * but none fits: one tag compare skips the helper for those (the
+         * slot's memory is current - pick_visit_op marks it bad), as
+         * JumpIfNotNoneV tests a `??`'s left side. */
+        const FitSpec &cfs = ck.fit_specs[static_cast<size_t>(in.target2)];
+        size_t j_fits = SIZE_MAX;
+        if (cfs.annot && cfs.annot->kind == DeclType::dyn
+                && !cfs.annot->opt) {
+            AccScratch acc(e);
+            e.load(acc.r, slot_addr(in.a_slot()).type);
+            {
+                RefScratch rn(e, RCX);
+                e.cmp_reg_tag_via(acc.r, jit_layout().t_none, rn.sc);
+                rn.release();              /* before the edge */
+            }
+            j_fits = e.j32(0x75);          /* jne: not none - it fits */
+        }
         emit_call_prologue(e);
         e.mov_imm(RDI, static_cast<uint64_t>(
                           static_cast<int_type>(in.a_slot())));
@@ -28607,6 +28624,8 @@ static bool emit_op(Emitter &e, const Chunk &ck, const Instr &in,
         emit_exc_stamp(e, ck, old_pc);        /* cold: the value's caret */
         e.exit_pc(pc);
         e.patch8(j_ok_cf, e.pos());
+        if (j_fits != SIZE_MAX)
+            e.patch32_here(j_fits);
         return true;
     }
 

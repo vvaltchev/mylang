@@ -173,7 +173,9 @@ def chunk(r):
     for _ in range(r.u32()):                                # 9.11 boxed_ctors
         r.sref(); r.arglocs(); r.boolv()                    # v37: fit
     for _ in range(r.u32()):                                # 9.11a fit_specs
-        annot(r); r.u8(); r.uid()                           # (v37)
+        annot(r)                                            # (v37)
+        assert r.u8() <= 5, 'a fit place past 5'            # (v50: 5)
+        r.uid()
     for _ in range(r.u32()):                                # 9.11b ctypes
         assert ctype(r) is not None, 'an absent ctypes entry'  # (v43)
     for _ in range(r.u32()):                                # 9.11c cast_types

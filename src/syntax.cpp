@@ -368,7 +368,9 @@ void CastExpr::serialize(ostream &s, int level) const
 {
     string indent(level * 2, ' ');
 
-    s << indent << "Cast<" << annot_type_text(to) << ">(\n";
+    /* (hole 2's check form: Inferencer::none_check) */
+    s << indent << (fit ? "Check<" : "Cast<") << annot_type_text(to)
+      << ">(\n";
     elem->serialize(s, level + 1);
     s << endl << indent << ")";
 }

@@ -18487,3 +18487,29 @@ in the unmutated run). It also requires the counter to move, so a
 change that stops the shape reaching the home tier fails instead of
 passing vacuously. Watched failing with the filter disabled (the JIT
 printed 0 where the interpreter printed -1).
+
+## Hole 2's checks: a `dyn` place's fit is one tag compare (2026-12-14)
+
+**WHAT.** Hole 2 checks a value seen only through `dyn` where it lands in
+a place that keeps it without looking - among them every variable a
+foreach over a `dyn` container binds, once per element. Those checks are
+CheckFitV against a non-null `dyn`, which every value but none fits. As
+first written they cost hundreds of instructions each: `value_fits`
+built a `FitWalk` (the walk's visited set) for every call, so a loop that
+binds two variables tripled. Two fixes: `value_fits` returns at once for
+a `dyn` place and a value that is not none (a none still walks, which
+names the misfit); and the emitter, for such a spec, compares the slot's
+tag with the none singleton and jumps past the helper call - the slot's
+memory is current there, since pick_visit_op marks CheckFitV's slot
+`bad` - as JumpIfNotNoneV tests a `??`'s left side.
+
+**MEASURED** (callgrind Ir per scale unit, scale2-minus-scale1, `-npc`,
+OPT=1 ASSERTS=0 both sides, against the commit before hole 2):
+
+    66_dyn_foreach      4.0245G -> 7.3245G as first written (+82%)
+                                -> 4.0845G with both fixes (+1.5%)
+    74_dyn_foreach_kv   3.3258G -> 9.9258G (+198%) -> 3.4458G (+3.6%)
+    18_foreach_array, 01_while_loop: identical
+
+The residue is the compare itself, about six instructions per bound
+variable.

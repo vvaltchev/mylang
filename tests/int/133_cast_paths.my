@@ -34,9 +34,9 @@ want("float -> str", cast<str>(runtime(2.5)), "2.500000");
 want("bad str -> float", refusal(func () { cast<float>(runtime("x")); }),
      "value");
 want("huge str -> float", cast<float>(runtime("1e999")) > 1e300, true);
-var dyn hole = runtime([none])[0];
-want("none -> int", refusal(func () { cast<int>(hole); }), "type");
-want("none -> int?", cast<int?>(hole), none);
+var dyn holes = runtime([none]);
+want("none -> int", refusal(func () { cast<int>(holes[0]); }), "type");
+want("none -> int?", cast<int?>(holes[0]), none);
 
 want("array -> str", refusal(func () { cast<str>(runtime([1])); }),
      "type");
